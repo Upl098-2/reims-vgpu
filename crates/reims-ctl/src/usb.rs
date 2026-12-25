@@ -2723,7 +2723,8 @@ mod tests {
     }
 
     /// A host's VMs take its USB devices where it runs them on Linux: x86-64 VMs there and on
-    /// Windows, as before, and arm64 VMs on arm64 Linux and on Linux on x86-64; not on a Mac.
+    /// Windows, as before, and arm64 VMs on arm64 Linux and on Linux on x86-64; not on a Mac or
+    /// on Windows on arm64.
     #[test]
     fn vms_take_usb_devices_on_linux_and_x86_64_ones_on_windows() {
         use crate::host::Arch;
@@ -2731,6 +2732,7 @@ mod tests {
         assert_eq!(on(Os::Linux, Arch::X86_64), Ok(()));
         assert_eq!(on(Os::Linux, Arch::Aarch64), Ok(()));
         assert_eq!(on(Os::Windows, Arch::X86_64), Ok(()));
+        assert_eq!(on(Os::Windows, Arch::Aarch64), Err(ONLY));
         assert_eq!(on(Os::Mac, Arch::Aarch64), Err(ONLY));
         assert_eq!(on(Os::Mac, Arch::X86_64), Err(crate::host::UNSUPPORTED));
     }

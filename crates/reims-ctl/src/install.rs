@@ -1631,9 +1631,19 @@ mod tests {
             if let (Some(way), Some(named)) = (&ours, named) {
                 assert!(way.contains(named), "{way}");
             }
+            // The function runs on Linux, where uname -m names the CPU; MSYS2's bash, an x86-64
+            // program, runs emulated on Windows on arm64, where its uname says x86_64, so there it
+            // is told the CPU's.
+            let uname = if cfg!(all(windows, target_arch = "aarch64")) {
+                "uname() { echo aarch64; }\n"
+            } else {
+                ""
+            };
             let out = bash()
                 .arg("-c")
-                .arg(format!("set -euo pipefail\n{function}newer_kernel \"$1\""))
+                .arg(format!(
+                    "set -euo pipefail\n{uname}{function}newer_kernel \"$1\""
+                ))
                 .arg("way")
                 .arg(&file)
                 .output()
@@ -1774,7 +1784,7 @@ mod tests {
                     "set -euo pipefail\nBUILD=.\nPC=/dist/lib/pkgconfig\n\
                      CONFIGURE=(printenv PKG_CONFIG_PATH)\n{line}\n"
                 ))
-                .env("MSYSTEM", "CLANG64")
+                .env("MSYSTEM", crate::host::MSYSTEM)
                 .env("CHERE_INVOKING", "1");
             match shell {
                 Some(path) => bash.env("PKG_CONFIG_PATH", path),
@@ -1795,11 +1805,11 @@ mod tests {
         assert_eq!(configure(None), "/dist/lib/pkgconfig\n");
     }
 
-    /// On Windows every C and C++ part of an install builds with CLANG64's clang and llvm-ar,
+    /// On Windows every C and C++ part of an install builds with MSYS2's clang and llvm-ar,
     /// whatever compiler the environment names (bd239b6dd): a user's CC named Visual Studio's
     /// cl.exe, and SDL3's CMake build took it and stopped. The exports of the script's Windows
-    /// toolchain block (the one that sets RUSTUP_TOOLCHAIN) run here over an environment that
-    /// names cl.exe.
+    /// toolchain block (the one that sets RUSTUP_TOOLCHAIN), with the choice between its targets'
+    /// forms, run here for this CPU's target over an environment that names cl.exe.
     #[test]
     fn a_windows_install_builds_c_with_clang_whatever_cc_names() {
         let manifest = std::env::var_os("CARGO_MANIFEST_DIR")
@@ -1811,17 +1821,25 @@ mod tests {
             .find("if [[ $WINDOWS == 1 ]]; then\n  CHANNEL=")
             .expect("the script's Windows toolchain block");
         let end = start + text[start..].find("\nfi\n").expect("the block's end");
-        // Its exports but RUSTUP_TOOLCHAIN's, each with the lines it goes on to.
+        // Its exports but RUSTUP_TOOLCHAIN's, each with the lines it goes on to, and the `if` that
+        // chooses the target's.
         let mut exports = String::new();
-        let mut going = false;
+        let (mut going, mut choosing) = (false, false);
         for l in text[start..end].lines() {
             let export = l.trim_start().starts_with("export ") && !l.contains("RUSTUP_TOOLCHAIN");
-            if going || export {
+            choosing |= l.trim_start().starts_with("if [[ $RUST_WINDOWS");
+            if going || export || choosing {
                 exports.push_str(l);
                 exports.push('\n');
                 going = l.ends_with('\\');
             }
+            choosing &= l.trim() != "fi";
         }
+        let target = if cfg!(target_arch = "aarch64") {
+            "aarch64-pc-windows-gnullvm"
+        } else {
+            "x86_64-pc-windows-gnullvm"
+        };
         // Each variable, then its form for the Windows target, which cc-rs and the cmake crate take
         // first.
         let want: Vec<(String, &str)> = [
@@ -1834,7 +1852,7 @@ mod tests {
         .flat_map(|(n, v)| {
             [
                 (n.to_owned(), v),
-                (format!("{n}_x86_64_pc_windows_gnullvm"), v),
+                (format!("{n}_{}", target.replace('-', "_")), v),
             ]
         })
         .collect();
@@ -1846,7 +1864,8 @@ mod tests {
         let mut bash = bash();
         bash.arg("-c")
             .arg(format!("set -euo pipefail\n{exports}{print}"))
-            .env("MSYSTEM", "CLANG64")
+            .env("RUST_WINDOWS", target)
+            .env("MSYSTEM", crate::host::MSYSTEM)
             .env("CHERE_INVOKING", "1");
         for (n, _) in &want {
             bash.env(
@@ -1885,7 +1904,7 @@ mod tests {
             .arg(format!("set -euo pipefail\n{functions}{body}"))
             .current_dir(dir)
             // On Windows, MSYS2's bash, as the installer runs in.
-            .env("MSYSTEM", "CLANG64")
+            .env("MSYSTEM", crate::host::MSYSTEM)
             .env("CHERE_INVOKING", "1")
             .output()
             .unwrap();
@@ -1971,7 +1990,7 @@ mod tests {
             let mut bash = bash();
             bash.args(["-lc", "bash scripts/root.sh"])
                 .current_dir(&d)
-                .env("MSYSTEM", "CLANG64")
+                .env("MSYSTEM", crate::host::MSYSTEM)
                 .env("CHERE_INVOKING", "1");
             match pwd {
                 Some(pwd) => bash.env("PWD", pwd),
@@ -2062,8 +2081,9 @@ mod tests {
             .arg("--skip-qemu")
             .env("XDG_DATA_HOME", root.join("data"))
             .env("XDG_CACHE_HOME", root.join("cache"))
-            // On Windows the script runs in MSYS2's CLANG64 shell, which builds QEMU there.
-            .env("MSYSTEM", "CLANG64")
+            // On Windows the script runs in MSYS2's CLANG64 shell (CLANGARM64 on arm64), which
+            // builds QEMU there.
+            .env("MSYSTEM", crate::host::MSYSTEM)
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
@@ -2073,7 +2093,7 @@ mod tests {
         if cfg!(any(
             all(any(target_os = "linux", windows), target_arch = "x86_64"),
             all(
-                any(target_os = "linux", target_os = "macos"),
+                any(target_os = "linux", target_os = "macos", windows),
                 target_arch = "aarch64"
             )
         )) {
@@ -2550,7 +2570,7 @@ mod tests {
             ))
             .env("T_BASH", bash().get_program())
             .env("T_CHECKOUT", &checkout)
-            .env("MSYSTEM", "CLANG64")
+            .env("MSYSTEM", crate::host::MSYSTEM)
             .output()
             .unwrap();
         let ran = std::fs::read_to_string(checkout.join("ran"));
@@ -2887,7 +2907,8 @@ mod tests {
              where that is a fast-forward"
         );
         let update = format!(
-            "==> would run scripts/install-ctl.sh --update in MSYS2's CLANG64 shell, in {c}"
+            "==> would run scripts/install-ctl.sh --update in MSYS2's {} shell, in {c}",
+            crate::host::MSYSTEM
         );
         assert!(one_line.lines().any(|l| l == ahead), "{one_line}");
         assert!(one_line.lines().any(|l| l == update), "{one_line}");
@@ -2904,10 +2925,13 @@ mod tests {
             .arg(&msys2);
         let own = dry(&mut own);
         for said in [
-            "; run from a checkout, this builds it as it is",
-            "==> would run scripts/install-ctl.sh in MSYS2's CLANG64 shell, in ",
+            "; run from a checkout, this builds it as it is".to_string(),
+            format!(
+                "==> would run scripts/install-ctl.sh in MSYS2's {} shell, in ",
+                crate::host::MSYSTEM
+            ),
         ] {
-            assert!(own.contains(said), "{own}");
+            assert!(own.contains(&said), "{own}");
         }
         assert!(
             !own.contains("--update") && !own.contains("origin's"),
@@ -2957,7 +2981,7 @@ mod tests {
                 .env_remove("CARGO_HOME")
                 .env_remove("CARGO_INSTALL_ROOT")
                 // On Windows, MSYS2's bash, as the installer runs in.
-                .env("MSYSTEM", "CLANG64")
+                .env("MSYSTEM", crate::host::MSYSTEM)
                 .env("CHERE_INVOKING", "1");
             for (k, v) in env {
                 bash.env(k, v);
@@ -3084,7 +3108,7 @@ echo installed
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
                 // On Windows, MSYS2's bash, as the installer runs in.
-                .env("MSYSTEM", "CLANG64")
+                .env("MSYSTEM", crate::host::MSYSTEM)
                 .env("CHERE_INVOKING", "1");
             let mut child = bash.spawn().unwrap();
             std::io::Write::write_all(&mut child.stdin.take().unwrap(), script.as_bytes()).unwrap();

@@ -72,6 +72,12 @@ function Add-Name {
     return "reims-ctl"
 }
 
+# The system's architecture, from its environment's key in the registry: a PowerShell that
+# Windows on arm64 runs emulated says AMD64 in its own environment.
+$arch = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment").PROCESSOR_ARCHITECTURE
+if ($arch -eq "ARM64") {
+    Die "the releases have no archive for Windows on arm64 yet: build reims-ctl from its source with scripts\install.ps1 (irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/install.ps1 | iex)"
+}
 if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -ne "AMD64") {
     Die "reims-ctl runs on x86-64 Windows, in the 64-bit PowerShell; this is $env:PROCESSOR_ARCHITECTURE"
 }

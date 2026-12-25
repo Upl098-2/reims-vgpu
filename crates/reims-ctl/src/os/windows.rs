@@ -794,7 +794,7 @@ pub fn install_script(shell: &Path, script: &Path) -> Result<Command> {
     let mut c = Command::new(shell);
     c.arg("-l")
         .arg(script.to_string_lossy().replace('\\', "/"))
-        .env("MSYSTEM", "CLANG64")
+        .env("MSYSTEM", crate::host::MSYSTEM)
         .env("CHERE_INVOKING", "1");
     no_glob(&mut c);
     Ok(c)
@@ -1868,7 +1868,7 @@ mod tests {
                 .and_then(|(_, v)| v)
                 .map(|v| v.to_string_lossy().into_owned())
         };
-        assert_eq!(env("MSYSTEM").as_deref(), Some("CLANG64"));
+        assert_eq!(env("MSYSTEM").as_deref(), Some(crate::host::MSYSTEM));
         assert_eq!(env("CHERE_INVOKING").as_deref(), Some("1"));
         assert!(env("MSYS").unwrap().split(' ').any(|w| w == "noglob"));
         let e = install_script(Path::new(""), Path::new("C:\\r\\scripts\\install-ctl.sh"))

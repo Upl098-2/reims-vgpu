@@ -114,7 +114,8 @@ LICENSE                     the license, and LICENSES/ its texts ("License", bel
   the Mac is arm64 (`aarch64-apple-darwin`): rustc's arm64e target has no pointer authentication,
   and its binaries crash before `main` (`rust-toolchain.toml`). An x86-64 Windows PC runs x86-64 VMs
   under WHPX and arm64 VMs under TCG, with the library and QEMU built in MSYS2's CLANG64 shell
-  (`scripts/install.ps1`).
+  (`scripts/install.ps1`); a Windows PC on arm64 runs arm64 VMs under TCG, with them built in
+  MSYS2's CLANGARM64 shell for `aarch64-pc-windows-gnullvm`.
 - The toolchain `rust-toolchain.toml` pins: nightly-2026-11-03 with rustfmt and clippy, for rustc's
   parallel front end (`-Zthreads`, in `.cargo/config.toml`) and for builds of one crate that share
   the workspace's (`feature-unification`, there too). rustup installs it on first use.

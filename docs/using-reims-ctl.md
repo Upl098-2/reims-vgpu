@@ -52,7 +52,7 @@ once at its first boot; finish it in the window, since it won't shut down until 
 
 ### An Apple silicon VM
 
-An arm64 VM comes from an IPSW, Apple's restore image. On a Mac or arm64 Linux that's what `create`
+An arm64 VM comes from an IPSW, Apple's restore image. On a Mac, arm64 Linux or arm64 Windows that's what `create`
 makes; on x86-64 Linux and Windows, `--ipsw` asks for one:
 
 ```sh

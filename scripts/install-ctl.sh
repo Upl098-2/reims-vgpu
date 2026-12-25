@@ -13,7 +13,9 @@
 #   arm64 VMs, emulated by TCG;
 # - Windows on x86-64, in MSYS2's CLANG64 shell, whose clang builds the
 #   library and QEMU (QEMU builds on Windows only with MinGW): x86-64 VMs on
-#   the Windows Hypervisor Platform;
+#   the Windows Hypervisor Platform, and arm64 VMs, emulated by TCG;
+# - Windows on arm64, in MSYS2's CLANGARM64 shell, the same for arm64: arm64
+#   VMs, emulated by TCG;
 # - arm64 Macs: arm64 VMs on HVF;
 # - Linux on arm64 (Ubuntu or Debian, Fedora, Arch): arm64 VMs on KVM.
 # reims-ctl makes an arm64 VM by restoring macOS from an IPSW, and boots it
@@ -85,7 +87,7 @@
 # passthrough and the kvm group; on Windows, the Windows Hypervisor Platform. A
 # Mac has none to skip: its one check for VMs, of its macOS release, decides
 # whether mesa, a dependency, is installed. It never skips what the build needs
-# or refuses: the host's OS and architecture, the CLANG64 shell, a path with a
+# or refuses: the host's OS and architecture, MSYS2's shell, a path with a
 # space, an apostrophe or a letter the build cannot read, the dependencies and
 # their installs, rustup, vendor/qemu, and --skip-qemu's need of an installed
 # QEMU. reims-ctl doctor checks the host whenever you run it.
@@ -158,6 +160,16 @@ pacman_tries() {
 }
 
 OS="$(uname -s)" ARCH="$(uname -m)"
+# On Windows, MSYS2's own programs are x86-64 ones, which Windows on arm64 runs
+# emulated, and there uname -m and PROCESSOR_ARCHITECTURE answer x86_64 and
+# AMD64; the CPU's architecture is the system's own, in its environment's key
+# in the registry (measured on Windows 11 26H2 on a Snapdragon X, 2026-12-25).
+if [[ $OS == MINGW* || $OS == MSYS* ]]; then
+  case "$(reg query 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' //v PROCESSOR_ARCHITECTURE 2>/dev/null | tr -d '\r')" in
+    *ARM64*) ARCH=aarch64 ;;
+    *AMD64*) ARCH=x86_64 ;;
+  esac
+fi
 # The udev rule file USB passthrough takes on Linux, which the host's checks
 # below write. Its first line lets QEMU, running as the user, open USB devices;
 # its second keeps usbmuxd off an iPhone or iPad while a VM given it runs.
@@ -250,6 +262,10 @@ case "$OS/$ARCH" in
   MINGW*/x86_64 | MSYS*/x86_64)
     [[ ${MSYSTEM:-} == CLANG64 ]] || die "on Windows, run this in MSYS2's CLANG64 shell (\"MSYS2 CLANG64\" in the Start menu), whose clang builds the library and QEMU; this is its ${MSYSTEM:-MSYS} shell"
     PLATFORM=windows-x86_64
+    # MSYS2's packages of the environment, the folder it installs them in, and
+    # Rust's target, whose builds link with its clang and lld.
+    MSYS2_PACKAGES=mingw-w64-clang-x86_64 MSYS2_ROOT=/clang64
+    RUST_WINDOWS=x86_64-pc-windows-gnullvm
     # x86-64 VMs on WHPX, the Windows Hypervisor Platform, in place of KVM, and
     # arm64 VMs under TCG, QEMU's emulation, as on x86-64 Linux; usbredir for
     # QEMU's usb-redir device, which connects a guest USB port to a usbredir
@@ -265,6 +281,21 @@ case "$OS/$ARCH" in
     # none of the packages below provides.
     QEMU_TARGETS=(x86_64-softmmu aarch64-softmmu)
     QEMU_CONFIGURE=(--enable-whpx --enable-spice-protocol --enable-spice --disable-sdl --enable-gtk
+      --enable-slirp --enable-libusb --enable-usb-redir --enable-gnutls --enable-zstd --disable-guest-agent
+      --extra-cflags=-Wno-pragma-pack --bindir=bin)
+    ;;
+  MINGW*/aarch64 | MSYS*/aarch64)
+    [[ ${MSYSTEM:-} == CLANGARM64 ]] || die "on Windows on arm64, run this in MSYS2's CLANGARM64 shell (\"MSYS2 CLANGARM64\" in the Start menu), whose clang builds the library and QEMU for arm64; this is its ${MSYSTEM:-MSYS} shell"
+    PLATFORM=windows-arm64
+    MSYS2_PACKAGES=mingw-w64-clang-aarch64 MSYS2_ROOT=/clangarm64
+    RUST_WINDOWS=aarch64-pc-windows-gnullvm
+    # arm64 VMs alone, under TCG, as x86-64 VMs need WHPX on an x86-64 CPU;
+    # the rest as on x86-64 Windows. WHPX is disabled by name: configure
+    # enables it where CLANGARM64's headers have it, and the fork's WHPX
+    # suspend (accel/whpx/whpx-common.c) reads the x86-64 CPU's TSC, which
+    # arm64's CPU state has not, so its build stops there.
+    QEMU_TARGETS=(aarch64-softmmu)
+    QEMU_CONFIGURE=(--disable-whpx --enable-spice-protocol --enable-spice --disable-sdl --enable-gtk
       --enable-slirp --enable-libusb --enable-usb-redir --enable-gnutls --enable-zstd --disable-guest-agent
       --extra-cflags=-Wno-pragma-pack --bindir=bin)
     ;;
@@ -307,7 +338,7 @@ case "$OS/$ARCH" in
       --enable-libusb --enable-gnutls --enable-zstd --disable-vnc-jpeg
       --disable-curses "$GLIB_LIMIT")
     ;;
-  *) die "reims-ctl runs x86-64 VMs on Linux and Windows x86-64 hosts, and arm64 VMs on arm64 Macs, arm64 Linux, and Linux and Windows on x86-64; this is $OS on $ARCH" ;;
+  *) die "reims-ctl runs x86-64 VMs on Linux and Windows x86-64 hosts, and arm64 VMs on arm64 Macs, arm64 Linux and Windows, and Linux and Windows on x86-64; this is $OS on $ARCH" ;;
 esac
 EXE=""
 [[ $PLATFORM != windows-* ]] || EXE=.exe
@@ -595,15 +626,18 @@ dnf_pkgs=(gcc gcc-c++ make git curl ca-certificates pkgconf-pkg-config python3 n
   libXScrnSaver-devel libXtst-devel libxkbcommon-devel wayland-devel libdecor-devel
   libglvnd-devel libdrm-devel mesa-libgbm-devel dbus-devel systemd-devel gtk3-devel)
 # Windows: MSYS2's own git and curl, make (the cmake crate, building SDL3, looks
-# for it to choose CMake's generator, and stops without it), and CLANG64's clang
-# and lld, which build the library (x86_64-pc-windows-gnullvm) and QEMU, QEMU's
+# for it to choose CMake's generator, and stops without it), and the
+# environment's clang and lld (CLANG64's, or CLANGARM64's on arm64), which build
+# the library ($RUST_WINDOWS) and QEMU, QEMU's
 # build tools and the libraries it links (usbredir for its usb-redir device, which
 # reims-ctl attaches nothing through yet; gnutls and dtc for the arm64 VMs'
 # target; spice-protocol for the qemu-vdagent chardev, the guest's clipboard,
 # and spice, the SPICE server, for -spice); and libva and Mesa, whose VA-API driver on Direct3D 12 (vaon12)
 # decodes the reims-graphics device's video.
-msys2_pkgs=(git curl diffutils make
-  mingw-w64-clang-x86_64-{clang,lld,pkgconf,meson,ninja,cmake,python,glib2,pixman,libslirp,gtk3,libusb,usbredir,gnutls,dtc,spice-protocol,spice,zstd,libva,mesa})
+msys2_pkgs=(git curl diffutils make)
+[[ -z ${MSYS2_PACKAGES:-} ]] || for p in clang lld pkgconf meson ninja cmake python glib2 pixman libslirp gtk3 libusb usbredir gnutls dtc spice-protocol spice zstd libva mesa; do
+  msys2_pkgs+=("$MSYS2_PACKAGES-$p")
+done
 # not_installed NAME...: those of the packages NAME that pacman finds installed neither by name nor
 # as what an installed package provides, one a line. One pacman answers for all of them: on
 # Windows each start of a program is slow, and one pacman a package took 68 s with nothing said.
@@ -662,9 +696,10 @@ if [[ $SKIP_HOST_CHECKS == 1 ]]; then
     say "REIMS_INSTALL_SKIP_HOST_CHECKS=1: skipping this host's checks for VMs (the kernel's version, KVM, /dev/udmabuf and its group, vm.max_map_count, MGLRU's min_ttl_ms, the USB udev rule and the kvm group); reims-ctl doctor checks the host"
   fi
 fi
-# On Windows, VMs run on the Windows Hypervisor Platform, an optional feature of
-# Windows: Win32_OptionalFeature's InstallState is 1 where it is on.
-if [[ $WINDOWS == 1 && $SKIP_HOST_CHECKS == 0 ]]; then
+# On Windows, x86-64 VMs run on the Windows Hypervisor Platform, an optional
+# feature of Windows: Win32_OptionalFeature's InstallState is 1 where it is on.
+# Windows on arm64 runs arm64 VMs alone, under TCG, which needs none.
+if [[ $WINDOWS == 1 && $SKIP_HOST_CHECKS == 0 && $ARCH == x86_64 ]]; then
   whp="$(powershell -NoProfile -Command "(Get-CimInstance Win32_OptionalFeature -Filter \"Name='HypervisorPlatform'\").InstallState" 2>/dev/null | tr -d '\r')"
   [[ $whp == 1 ]] || warn "the Windows Hypervisor Platform is off, and VMs run on it: turn it on in Windows Features (run optionalfeatures, tick Windows Hypervisor Platform), then restart Windows"
 fi
@@ -814,10 +849,10 @@ fi
 # builds with its own release.
 CARGO_BIN="${CARGO_HOME:-$USER_HOME/.cargo}/bin"
 [[ $WINDOWS == 1 ]] && CARGO_BIN="$(cygpath -u "$CARGO_BIN")"
-# On Windows, rustup's host is x86_64-pc-windows-gnullvm, whose builds link with
-# CLANG64's clang, so the build needs no Visual Studio.
+# On Windows, rustup's host is $RUST_WINDOWS (x86_64- or aarch64-pc-windows-gnullvm),
+# whose builds link with MSYS2's clang, so the build needs no Visual Studio.
 RUSTUP_ARGS=()
-[[ $WINDOWS == 1 ]] && RUSTUP_ARGS=(--default-host x86_64-pc-windows-gnullvm)
+[[ $WINDOWS == 1 ]] && RUSTUP_ARGS=(--default-host "$RUST_WINDOWS")
 if [[ -x "$CARGO_BIN/rustup" ]]; then
   export PATH="$CARGO_BIN:$PATH"
 fi
@@ -835,28 +870,33 @@ if ! command -v rustup >/dev/null 2>&1; then
   fi
   export PATH="$CARGO_BIN:$PATH"
 fi
-# On Windows the build runs rust-toolchain.toml's channel for the x86_64-pc-windows-gnullvm host
+# On Windows the build runs rust-toolchain.toml's channel for the $RUST_WINDOWS host
 # whatever rustup's default host is, as a rustup this script installs has it: its builds link
-# with CLANG64's clang and lld. One whose default host is x86_64-pc-windows-msvc would build
+# with MSYS2's clang and lld. One whose default host is x86_64-pc-windows-msvc would build
 # xtask, the build scripts, reims-ctl and reims-util for it, which link only with Visual Studio's
 # link.exe. RUSTUP_TOOLCHAIN reaches every cargo run below, reims-util's install among them.
 if [[ $WINDOWS == 1 ]]; then
   CHANNEL="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$ROOT/rust-toolchain.toml")"
   [[ -n $CHANNEL ]] || die "$(shown "$ROOT/rust-toolchain.toml") names no channel"
-  export RUSTUP_TOOLCHAIN="$CHANNEL-x86_64-pc-windows-gnullvm"
+  export RUSTUP_TOOLCHAIN="$CHANNEL-$RUST_WINDOWS"
   rustup toolchain install --profile minimal "$RUSTUP_TOOLCHAIN" ||
     die "rustup could not install $RUSTUP_TOOLCHAIN, the toolchain the build runs on Windows"
-  # Every C and C++ build below runs CLANG64's clang and llvm-ar, whatever
+  # Every C and C++ build below runs MSYS2's clang and llvm-ar, whatever
   # compiler the environment names. A user's CC named Visual Studio's cl.exe:
   # cc-rs gave SDL3's CMake build (sdl3-sys, through the cmake crate) MSVC's C
   # flags, and CMake, which reads CC itself, took cl.exe, whose test compile
   # failed. cc-rs takes CC_<target> before HOST_CC and CC; CMake, QEMU's
   # configure and meson read CC, CXX and AR; the cmake crate takes
   # CMAKE_GENERATOR_<target> before CMAKE_GENERATOR, and chooses MSYS Makefiles
-  # itself where neither is set. CLANG64's ar is llvm-ar.
+  # itself where neither is set. MSYS2's ar is llvm-ar.
   export CC=clang CXX=clang++ AR=llvm-ar CMAKE_GENERATOR="MSYS Makefiles"
-  export CC_x86_64_pc_windows_gnullvm=clang CXX_x86_64_pc_windows_gnullvm=clang++ \
-    AR_x86_64_pc_windows_gnullvm=llvm-ar CMAKE_GENERATOR_x86_64_pc_windows_gnullvm="MSYS Makefiles"
+  if [[ $RUST_WINDOWS == aarch64-* ]]; then
+    export CC_aarch64_pc_windows_gnullvm=clang CXX_aarch64_pc_windows_gnullvm=clang++ \
+      AR_aarch64_pc_windows_gnullvm=llvm-ar CMAKE_GENERATOR_aarch64_pc_windows_gnullvm="MSYS Makefiles"
+  else
+    export CC_x86_64_pc_windows_gnullvm=clang CXX_x86_64_pc_windows_gnullvm=clang++ \
+      AR_x86_64_pc_windows_gnullvm=llvm-ar CMAKE_GENERATOR_x86_64_pc_windows_gnullvm="MSYS Makefiles"
+  fi
   # Python, which QEMU's configure, meson and QEMU's own build scripts run in,
   # writes to a pipe in Windows' code page, which the MSYS2 shell reads as
   # UTF-8, and the environment's paths can have a letter that page lacks:
@@ -1051,7 +1091,7 @@ if [[ $SKIP_QEMU == 0 ]]; then
     [[ -n $staged ]] || die "QEMU's install has no bin/$QEMU_BINARY"
     PREFIX="${staged%/bin/*}" PREFIX="${PREFIX#"$STAGE"}"
     cp "$DIST/bin/$HELPER" "$STAGE$PREFIX/bin/"
-    # The CLANG64 DLLs QEMU, qemu-img and the stage helper load, copied beside
+    # MSYS2's DLLs QEMU, qemu-img and the stage helper load, copied beside
     # them: reims-ctl starts QEMU outside MSYS2, and an update of MSYS2's
     # packages then changes no build a VM runs. libva's and its vaon12 driver
     # too, with what they load, which the library opens by name when the
@@ -1059,11 +1099,11 @@ if [[ $SKIP_QEMU == 0 ]]; then
     # driver beside itself.
     {
       for exe in "${QEMU_BINARIES[@]}" qemu-img.exe "$HELPER"; do
-        ldd "$STAGE$PREFIX/bin/$exe" | awk '$3 ~ "^/clang64/" { print $3 }'
+        ldd "$STAGE$PREFIX/bin/$exe" | awk -v r="^$MSYS2_ROOT/" '$3 ~ r { print $3 }'
       done
       for dll in libva libva_win32 vaon12_drv_video; do
-        echo "/clang64/bin/$dll.dll"
-        ldd "/clang64/bin/$dll.dll" | awk '$3 ~ "^/clang64/" { print $3 }'
+        echo "$MSYS2_ROOT/bin/$dll.dll"
+        ldd "$MSYS2_ROOT/bin/$dll.dll" | awk -v r="^$MSYS2_ROOT/" '$3 ~ r { print $3 }'
       done
     } | sort -u | while read -r dll; do cp "$dll" "$STAGE$PREFIX/bin/"; done
     # Run with the DLLs in the staged install, as QEMU starts outside MSYS2.

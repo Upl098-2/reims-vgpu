@@ -24,7 +24,10 @@ x86-64 Linux host runs arm64 VMs as well, with QEMU emulating the CPU (TCG), whi
 we've checked macOS 14, 15 and 26 that way. An x86-64 Windows PC runs them emulated the same way,
 also much slower. On Windows we have only a contributor's report so far: macOS 27.2.1 restored and
 booted to its desktop on Windows 11, on a laptop with a 12th-generation Intel Core i7 and an RTX
-3060 Laptop GPU; we haven't run one there ourselves yet. `reims-ctl` makes an arm64 VM by restoring
+3060 Laptop GPU; we haven't run one there ourselves yet. A Windows 11 PC on arm64 runs arm64 VMs
+alone, emulated too (no x86-64 VMs, which need an x86-64 CPU): we've booted macOS 15.6.1 to its
+setup screen on a Surface Pro with a Snapdragon X and its Adreno X1-85 GPU. There's no release
+for it yet, so you build `reims-ctl` from its source (Install, below). `reims-ctl` makes an arm64 VM by restoring
 macOS from an IPSW, Apple's restore image, onto a new disk, and boots it with Ambrosia, which adds
 our drivers to the guest as it starts. [qemu.md](qemu.md), "arm64 guests", has the
 details.
@@ -57,6 +60,13 @@ On an x86-64 Windows PC, run this in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/get.ps1 | iex
+```
+
+On a Windows PC on arm64, which no release is made for yet, this builds `reims-ctl` and its QEMU
+from the source instead, in MSYS2's CLANGARM64 shell, which it installs (an hour or so):
+
+```powershell
+irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/install.ps1 | iex
 ```
 
 It downloads the newest release, QEMU included, into `reims-ctl` in your home folder, checks it

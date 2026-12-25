@@ -3320,7 +3320,7 @@ it. Where Ambrosia stops, or the disk keeps no logo, the display shows
 Ambrosia's log instead.
 
 Its accelerator is the host's: `hvf,kernel-irqchip=on` on an arm64 Mac,
-`kvm` on arm64 Linux, and `tcg,thread=multi` on x86-64 Linux and Windows.
+`kvm` on arm64 Linux, and `tcg,thread=multi` on x86-64 Linux and on Windows, x86-64 or arm64.
 KVM runs the guest on the host's CPU, which needs pointer authentication
 and the Armv8.1 atomics (`paca`, `pacg` and `atomics` in `/proc/cpuinfo`):
 reims-ctl refuses to make or start an arm64 VM on a CPU without them.
@@ -3336,7 +3336,14 @@ bits. On Windows an arm64 VM runs emulated as on x86-64 Linux, much slower
 than on an arm64 host. **Unmeasured** by us there: the one run so far is a
 contributor's report (PR 203), macOS 27.2.1 (26B131) restored, finished and
 booted to its desktop with 4 vCPUs on Windows 11, on an Intel Core
-i7-12700H with an RTX 3060 Laptop GPU. `scripts/install-ctl.sh` builds that
+i7-12700H with an RTX 3060 Laptop GPU. On Windows on arm64, **measured**
+on a Surface Pro (Snapdragon X, Adreno X1-85, 16 GB) under Windows 11 26H2
+(build 26300) on 2026-12-25: macOS 15.6.1 (24G90) restored, its first boot
+made the Data volume over two runs, and the VM, with 10 vCPUs and 4 GiB,
+booted to Setup Assistant with no fatal line. The library took Qualcomm's own
+Vulkan 1.3 driver and refused the Direct3D 12 one (Vulkan 1.2), below the
+runtime's floor. Its QEMU is built without WHPX (`--disable-whpx`): the
+fork's WHPX suspend reads the x86-64 CPU's TSC. `scripts/install-ctl.sh` builds that
 `qemu-system-aarch64` with `--enable-gnutls`, since vmapple's AES engine
 needs a crypto library, and on a Mac with `--enable-hvf`, signing it with
 HVF's entitlement.

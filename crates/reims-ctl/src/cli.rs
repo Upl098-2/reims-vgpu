@@ -4629,7 +4629,11 @@ fn windows_checks(host: Host, vms: &[Vm], line: &mut dyn FnMut(bool, &str, Strin
                 .into(),
         },
     );
-    let (ok, detail) = usb_check(Profile::Q35X86_64);
+    // x86-64 VMs take the host's USB devices; Windows on arm64 runs arm64 VMs alone, which don't.
+    let (ok, detail) = match crate::usb::available(host) {
+        Ok(()) => usb_check(Profile::Q35X86_64),
+        Err(why) => (true, why.to_string()),
+    };
     line(ok, "usb", detail);
     let (ok, detail) = desktop_check(
         crate::host::has_screen(&Default::default()),

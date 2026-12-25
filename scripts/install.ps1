@@ -1,15 +1,15 @@
 # Installs reims-ctl, and the QEMU it runs, on Windows: what scripts/install-ctl.sh needs that
-# Windows lacks, then that script, in MSYS2's CLANG64 shell.
+# Windows lacks, then that script, in MSYS2's CLANG64 shell (CLANGARM64 on arm64).
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\install.ps1 [-Yes] [-DryRun] [-Checkout DIR] [-Channel stable|development]
 #   irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/install.ps1 | iex
 #
-# On Windows 10 or 11 on x86-64, it:
+# On Windows 10 or 11 on x86-64, or Windows 11 on arm64, it:
 #   1. installs MSYS2 (into C:\msys64) and Git for Windows with winget, where they are missing:
 #      MSYS2's CLANG64 builds the library and QEMU, and reims-ctl runs Git's git;
-#   2. turns on the Windows Hypervisor Platform, the optional feature VMs run on, where it is
-#      off: that step alone runs as an administrator (Windows asks), and Windows needs a restart
-#      before a VM starts;
+#   2. turns on the Windows Hypervisor Platform, the optional feature x86-64 VMs run on, where it
+#      is off: that step alone runs as an administrator (Windows asks), and Windows needs a
+#      restart before a VM starts. Windows on arm64 runs arm64 VMs alone, under TCG, and skips it;
 #   3. checks that a standard user can create symbolic links, which QEMU's build does
 #      (symlink-install-tree.py), and turns on Developer Mode where it cannot: that step alone
 #      runs as an administrator (Windows asks), and no restart is needed;
@@ -71,9 +71,15 @@ function Invoke-InstallCtl($bash, $checkout, $flags) {
     try { & $bash -lc "scripts/install-ctl.sh$flags" } finally { Pop-Location }
 }
 
-if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -ne "AMD64") {
-    Die "reims-ctl runs VMs on x86-64 Windows; this is $env:PROCESSOR_ARCHITECTURE"
+# The CPU's architecture is the system's, from its environment's key in the registry: a PowerShell
+# Windows on arm64 runs emulated, as an x86-64 program, says AMD64 in its own environment.
+$arch = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment").PROCESSOR_ARCHITECTURE
+if (-not [Environment]::Is64BitOperatingSystem -or @("AMD64", "ARM64") -notcontains $arch) {
+    Die "reims-ctl runs VMs on x86-64 and arm64 Windows; this is $arch"
 }
+$arm64 = $arch -eq "ARM64"
+# MSYS2's environment whose clang builds the library and QEMU for this CPU.
+$msystem = if ($arm64) { "CLANGARM64" } else { "CLANG64" }
 
 # The folder of $dirs whose path has an apostrophe, the first: Rust can't build there on Windows,
 # and install-ctl.sh refuses it ("paths"), which this asks before it installs anything.
@@ -115,10 +121,12 @@ if (-not $DryRun) {
 # 2. The Windows Hypervisor Platform, unless REIMS_INSTALL_SKIP_HOST_CHECKS=1 skips the step.
 # Win32_OptionalFeature answers without an administrator's rights: InstallState 1 is on.
 $skipHostChecks = $env:REIMS_INSTALL_SKIP_HOST_CHECKS -eq "1"
-$whp = if ($skipHostChecks) { $null } else { (Get-CimInstance Win32_OptionalFeature -Filter "Name='HypervisorPlatform'").InstallState }
+$whp = if ($skipHostChecks -or $arm64) { $null } else { (Get-CimInstance Win32_OptionalFeature -Filter "Name='HypervisorPlatform'").InstallState }
 if ($pretend -contains "whp") { $whp = 2 }
 $restart = $false
-if ($skipHostChecks) {
+if ($arm64) {
+    Say "Windows on arm64 runs arm64 VMs under TCG, which needs no Windows Hypervisor Platform"
+} elseif ($skipHostChecks) {
     Say "REIMS_INSTALL_SKIP_HOST_CHECKS=1: skipping step 2, the check of the Windows Hypervisor Platform, which VMs run on; reims-ctl doctor checks it"
 } elseif ($whp -eq 1) {
     Say "The Windows Hypervisor Platform is on"
@@ -337,14 +345,14 @@ if (Test-Path (Join-Path $Checkout "scripts\install-ctl.sh")) {
     }
 }
 
-# 5. install-ctl.sh in CLANG64: a login shell, which puts CLANG64's tools first on PATH, in the
-# checkout (CHERE_INVOKING). MSYS2's packages come up to date first, as MSYS2 asks before any
-# install: a new MSYS2 holds the package lists of the day its archive was made, whose packages its
-# mirrors drop. Twice: an update that replaces pacman or MSYS2's runtime ends every MSYS2 program,
+# 5. install-ctl.sh in CLANG64 (CLANGARM64 on arm64): a login shell, which puts its tools first on
+# PATH, in the checkout (CHERE_INVOKING). MSYS2's packages come up to date first, as MSYS2 asks
+# before any install: a new MSYS2 holds the package lists of the day its archive was made, whose
+# packages its mirrors drop. Twice: an update that replaces pacman or MSYS2's runtime ends every MSYS2 program,
 # and the second run does the rest. So only the second run's failure is one, such as a mirror that
 # doesn't answer, and the install goes on after it: what is installed may do, and install-ctl.sh
 # installs what is missing.
-$env:MSYSTEM = "CLANG64"
+$env:MSYSTEM = $msystem
 $env:CHERE_INVOKING = "1"
 Step "bring MSYS2's packages up to date: pacman -Syuu, twice" {
     foreach ($i in 1, 2) { & $bash -lc "pacman -Syuu --noconfirm" }
@@ -352,7 +360,7 @@ Step "bring MSYS2's packages up to date: pacman -Syuu, twice" {
 }
 $flags = if ($Yes) { " --yes" } else { "" }
 if ($update) { $flags += " --update" }
-Step "run scripts/install-ctl.sh$flags in MSYS2's CLANG64 shell, in $Checkout" {
+Step "run scripts/install-ctl.sh$flags in MSYS2's $msystem shell, in $Checkout" {
     Invoke-InstallCtl $bash $Checkout $flags
     if ($LASTEXITCODE -ne 0) { Die "scripts/install-ctl.sh failed (exit $LASTEXITCODE)" }
 }

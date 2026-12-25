@@ -25,7 +25,17 @@ use std::fmt;
 
 /// What reims-ctl tells a host it runs no VMs on, for a create or a start there.
 pub const UNSUPPORTED: &str = "reims-ctl runs x86-64 VMs on Linux and Windows x86-64 hosts, \
-                               and arm64 VMs on arm64 Macs, arm64 Linux, and x86-64 Linux and Windows";
+                               and arm64 VMs on arm64 Macs, arm64 Linux and Windows, and x86-64 Linux \
+                               and Windows";
+
+/// MSYS2's environment whose clang builds the library and QEMU on Windows, which
+/// scripts/install-ctl.sh runs in (`MSYSTEM`): CLANG64 on x86-64, and CLANGARM64 on arm64, where
+/// the script refuses another.
+pub const MSYSTEM: &str = if cfg!(target_arch = "aarch64") {
+    "CLANGARM64"
+} else {
+    "CLANG64"
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
@@ -535,7 +545,7 @@ impl Profile {
     pub fn supported_on(host: Host) -> &'static [Profile] {
         match (host.os, host.arch) {
             (Os::Linux | Os::Windows, Arch::X86_64) => &[Profile::Q35X86_64, Profile::VmappleArm64],
-            (Os::Mac | Os::Linux, Arch::Aarch64) => &[Profile::VmappleArm64],
+            (Os::Mac | Os::Linux | Os::Windows, Arch::Aarch64) => &[Profile::VmappleArm64],
             _ => &[],
         }
     }
@@ -572,13 +582,13 @@ impl Profile {
 
     /// The accelerator on `host`: for an x86-64 guest KVM, and on Windows the Windows Hypervisor
     /// Platform; for an arm64 guest Hypervisor.framework on a Mac, KVM on arm64 Linux, and TCG,
-    /// QEMU's emulation, on an x86-64 host.
+    /// QEMU's emulation, on Windows and on an x86-64 host.
     pub fn accel(self, host: Host) -> &'static str {
         match (self, host.os, host.arch) {
             (Profile::Q35X86_64, Os::Windows, _) => "whpx",
             (Profile::Q35X86_64, ..) => "kvm",
             (Profile::VmappleArm64, Os::Mac, _) => "hvf",
-            (Profile::VmappleArm64, _, Arch::Aarch64) => "kvm",
+            (Profile::VmappleArm64, Os::Linux, Arch::Aarch64) => "kvm",
             (Profile::VmappleArm64, ..) => "tcg",
         }
     }
@@ -1033,7 +1043,7 @@ pub(crate) mod tests {
 
     /// Linux on x86-64 runs x86-64 guests on KVM in memfd RAM, and arm64 guests on vmapple under
     /// TCG; an arm64 Mac and arm64 Linux run arm64 guests on vmapple, under HVF and KVM; an Intel
-    /// Mac, Windows on arm64 and any other host run none.
+    /// Mac and any other host run none.
     #[test]
     fn each_host_has_its_profile() {
         let linux = Host {
@@ -1095,11 +1105,7 @@ pub(crate) mod tests {
                 "qemu-system-aarch64"
             }
         );
-        for (os, arch) in [
-            (Os::Mac, Arch::X86_64),
-            (Os::Windows, Arch::Aarch64),
-            (Os::Other, Arch::Aarch64),
-        ] {
+        for (os, arch) in [(Os::Mac, Arch::X86_64), (Os::Other, Arch::Aarch64)] {
             assert_eq!(Host { os, arch }.default_profile(), None, "{os:?} {arch:?}");
         }
     }
@@ -1128,6 +1134,29 @@ pub(crate) mod tests {
         assert!(arm.gpu_choice(windows));
         assert!(arm.describe(windows).ends_with("emulated by TCG)"));
         assert_eq!(windows.to_string(), "Windows on x86-64");
+    }
+
+    /// Windows on arm64 runs arm64 guests alone, under TCG as on x86-64 Windows (KVM is Linux's),
+    /// in RAM of a shared section, with a Vulkan GPU to choose; x86-64 guests need WHPX on an
+    /// x86-64 CPU.
+    #[test]
+    fn windows_on_arm64_runs_arm64_vms_under_tcg() {
+        let windows = Host {
+            os: Os::Windows,
+            arch: Arch::Aarch64,
+        };
+        let arm = Profile::VmappleArm64;
+        assert_eq!(Profile::supported_on(windows), [arm]);
+        assert_eq!(windows.default_profile(), Some(arm));
+        assert_eq!(arm.accel(windows), "tcg");
+        assert_eq!(arm.accel_arg(windows), "tcg,thread=multi");
+        assert_eq!(arm.whpx_problem(windows, || None), None);
+        assert_eq!(arm.kvm_problem(windows), None);
+        assert!(arm.section_ram(windows) && !arm.memfd_ram(windows));
+        assert!(arm.ram_whole_at_start(windows));
+        assert!(arm.gpu_choice(windows));
+        assert!(arm.describe(windows).ends_with("emulated by TCG)"));
+        assert_eq!(windows.to_string(), "Windows on arm64");
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]

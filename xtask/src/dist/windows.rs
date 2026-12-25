@@ -1,5 +1,6 @@
-//! `cargo xtask dist` on Windows, run in MSYS2's CLANG64 environment: the library for
-//! `x86_64-pc-windows-gnullvm` ([`TARGET`]), the target whose archive QEMU's MinGW build links
+//! `cargo xtask dist` on Windows, run in MSYS2's CLANG64 environment (CLANGARM64 on arm64): the
+//! library for `x86_64-pc-windows-gnullvm`, or `aarch64-pc-windows-gnullvm` on arm64 ([`TARGET`]),
+//! the target whose archive QEMU's MinGW build links
 //! (docs/qemu.md, "Windows hosts"). The archive is rustc's staticlib for that target with its
 //! objects' symbols renamed ([`localize`]). `Libs.private` is what rustc prints for linking the
 //! archive (`--print native-static-libs`).
@@ -38,10 +39,15 @@ use crate::tools::Tools;
 use crate::util::Res;
 
 /// The target the library is built for: MinGW's, with LLVM's runtime, which QEMU's Windows build
-/// links.
-pub const TARGET: &str = "x86_64-pc-windows-gnullvm";
+/// links, for the CPU xtask runs on, as MSYS2's environment of that CPU builds QEMU for it.
+pub const TARGET: &str = if cfg!(target_arch = "aarch64") {
+    "aarch64-pc-windows-gnullvm"
+} else {
+    "x86_64-pc-windows-gnullvm"
+};
 
-/// LLVM's archiver, symbol lister and object copier, as MSYS2's CLANG64 environment names them.
+/// LLVM's archiver, symbol lister and object copier, as MSYS2's CLANG64 and CLANGARM64
+/// environments name them.
 const AR: &str = "llvm-ar";
 const NM: &str = "llvm-nm";
 const OBJCOPY: &str = "llvm-objcopy";
@@ -196,15 +202,18 @@ pub mod tests {
         let args = library_args(&o, &cargo_args());
         assert_eq!(
             args.join(" "),
-            "rustc --profile dev -p reims-vgpu-c --lib --crate-type staticlib \
-             --target x86_64-pc-windows-gnullvm -- --print native-static-libs"
+            format!(
+                "rustc --profile dev -p reims-vgpu-c --lib --crate-type staticlib \
+                 --target {TARGET} -- --print native-static-libs"
+            )
         );
         let mut json = with_json_messages(args.clone());
         assert_eq!(
             json.join(" "),
-            "rustc --profile dev -p reims-vgpu-c --lib --crate-type staticlib \
-             --target x86_64-pc-windows-gnullvm --message-format json \
-             -- --print native-static-libs"
+            format!(
+                "rustc --profile dev -p reims-vgpu-c --lib --crate-type staticlib \
+                 --target {TARGET} --message-format json -- --print native-static-libs"
+            )
         );
         json.retain(|a| a != "--message-format" && a != "json");
         assert_eq!(json, args);
@@ -349,10 +358,10 @@ pub mod tests {
             ]
         );
         assert!(
-            calls[9].ends_with(
+            calls[9].ends_with(&format!(
                 " build --profile release -p reims-vgpu-c -p reims-vgpu-vulkan \
-                 --bin reims-vgpu-compile --target x86_64-pc-windows-gnullvm"
-            ),
+                 --bin reims-vgpu-compile --target {TARGET}"
+            )),
             "{}",
             calls[9]
         );
