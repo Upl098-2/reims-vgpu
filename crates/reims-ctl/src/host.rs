@@ -30,7 +30,8 @@ pub const UNSUPPORTED: &str = "reims-ctl runs x86-64 VMs on Linux and Windows x8
 
 /// MSYS2's environment whose clang builds the library and QEMU on Windows, which
 /// scripts/install-ctl.sh runs in (`MSYSTEM`): CLANG64 on x86-64, and CLANGARM64 on arm64, where
-/// the script refuses another.
+/// the script refuses another. Only Windows runs the script so, and the tests of every host read it.
+#[cfg(any(windows, test))]
 pub const MSYSTEM: &str = if cfg!(target_arch = "aarch64") {
     "CLANGARM64"
 } else {
