@@ -79,7 +79,7 @@ pub const FINISHED: &str =
     "macOS's first boot made its Data volume: the VM is finished, and starts again on its own";
 
 /// Whether QEMU emulates `vm`'s CPU on `host` (TCG), as it does an arm64 VM's on an x86-64 host
-/// ([`crate::host::Profile::accel`]).
+/// and on Windows on arm64 ([`crate::host::Profile::accel`]).
 pub fn emulated(vm: &Vm, host: Host) -> bool {
     vm.config.profile.accel(host) == "tcg"
 }
@@ -263,8 +263,8 @@ fn waiting(name: &str) -> String {
     format!(
         "its first boot runs: macOS makes its Data volume and then resets the VM on its own, \
          after which this command finishes the VM and starts it again; emulated, as on an x86-64 \
-         host, that boot takes far longer. If this command ends first, reims-ctl start {name} \
-         finishes the VM"
+         host or Windows on arm64, that boot takes far longer. If this command ends first, \
+         reims-ctl start {name} finishes the VM"
     )
 }
 
@@ -454,21 +454,23 @@ mod tests {
         }
     }
 
-    /// QEMU emulates an arm64 VM's CPU on x86-64 Linux and Windows, and no VM's on any other host.
+    /// QEMU emulates an arm64 VM's CPU on x86-64 Linux and Windows and on Windows on arm64, and no
+    /// VM's on any other host.
     #[test]
-    fn an_arm64_vm_is_emulated_on_x86_64_alone() {
+    fn an_arm64_vm_is_emulated_where_no_hypervisor_of_the_host_runs_it() {
         use crate::host::{Arch, Os, Profile};
         let on = |vm: &Vm| {
             [
                 (Os::Linux, Arch::X86_64),
                 (Os::Windows, Arch::X86_64),
+                (Os::Windows, Arch::Aarch64),
                 (Os::Linux, Arch::Aarch64),
                 (Os::Mac, Arch::Aarch64),
             ]
             .map(|(os, arch)| emulated(vm, Host { os, arch }))
         };
         let mut vm = vm();
-        assert_eq!(on(&vm), [true, true, false, false]);
+        assert_eq!(on(&vm), [true, true, true, false, false]);
         vm.config.profile = Profile::Q35X86_64;
         assert_eq!(on(&vm)[..2], [false, false]);
     }
