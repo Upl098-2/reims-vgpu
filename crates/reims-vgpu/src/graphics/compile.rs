@@ -426,7 +426,10 @@ impl InFlight {
     /// bytes it copied, 0 where none runs. It takes no lock and allocates nothing where the thread
     /// has run a compile before, so a fault handler may call it on a compile thread
     /// (`crate::faults`); on another thread it may allocate the record.
-    #[cfg_attr(not(all(windows, target_arch = "x86_64")), allow(dead_code))]
+    #[cfg_attr(
+        not(all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))),
+        allow(dead_code)
+    )]
     pub(crate) fn read(out: &mut [u8]) -> usize {
         IN_FLIGHT
             .try_with(|(len, buf)| {

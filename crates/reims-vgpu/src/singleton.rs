@@ -97,7 +97,7 @@ pub(crate) fn hook_message(info: &dyn std::fmt::Display) -> String {
 /// and offset (`faults.rs`): a fault anywhere in the process, the host's or a driver's too.
 pub fn install_panic_hook() {
     HOOK.call_once(|| {
-        #[cfg(all(windows, target_arch = "x86_64"))]
+        #[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
         crate::faults::install();
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {

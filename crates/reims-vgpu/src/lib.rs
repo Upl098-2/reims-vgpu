@@ -27,7 +27,7 @@ static ALLOCATOR: counted::Counted = counted::Counted;
 mod cursor;
 mod entry;
 mod error;
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod faults;
 mod graphics;
 mod memory;

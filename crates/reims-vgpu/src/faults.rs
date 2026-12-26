@@ -13,7 +13,7 @@
 //!   offset from the module's base, and for an access violation the access and its address;
 //! - `reims-vgpu: exception <code> at <module>+0x<offset>: called from <module>+0x<offset>, …`: the
 //!   return addresses of up to [`CALLERS`] frames above it, unwound from the fault's context by
-//!   the modules' unwind tables (`RtlVirtualUnwind`);
+//!   the modules' unwind tables (`RtlVirtualUnwind`), on x86-64 and on arm64 alike ([`frame`]);
 //! - `reims-vgpu: exception <code> at <module>+0x<offset>: on thread <id> "<name>"`, where the
 //!   thread has a name;
 //! - `reims-vgpu: exception <code> at <module>+0x<offset>: the compile in flight on this thread:
@@ -319,31 +319,89 @@ fn write_site(line: &mut Line, at: usize) {
     let _ = write!(line, "+0x{:x}", at.wrapping_sub(base.addr()));
 }
 
+/// The faulting frame's registers, as each architecture's `CONTEXT` names them, and the integer
+/// its unwind functions take for an address (`u64` on x86-64, `usize` on arm64).
+#[cfg(target_arch = "x86_64")]
+mod frame {
+    use windows_sys::Win32::System::Diagnostics::Debug::CONTEXT;
+
+    pub(super) type Word = u64;
+
+    /// The address `context` is at.
+    pub(super) fn pc(context: &CONTEXT) -> Word {
+        context.Rip
+    }
+
+    /// The address `context` is at, as a pointer's integer.
+    pub(super) fn caller(context: &CONTEXT) -> Option<usize> {
+        usize::try_from(context.Rip).ok()
+    }
+
+    /// Moves `context` to the caller of a frame that has no unwind entry, whose return address
+    /// is at the top of its stack; false where it cannot.
+    pub(super) fn leaf_return(context: &mut CONTEXT) -> bool {
+        let Ok(sp) = usize::try_from(context.Rsp) else {
+            return false;
+        };
+        // SAFETY: none can be given: the faulting frame's stack pointer, read where its thread's
+        // stack should be. A read that faults is left to the process's other handlers
+        // ([`super::Inside`]), after the first line.
+        context.Rip = unsafe { std::ptr::with_exposed_provenance::<u64>(sp).read_unaligned() };
+        context.Rsp = context.Rsp.wrapping_add(8);
+        true
+    }
+}
+
+/// The faulting frame's registers, as each architecture's `CONTEXT` names them, and the integer
+/// its unwind functions take for an address (`u64` on x86-64, `usize` on arm64).
+#[cfg(target_arch = "aarch64")]
+mod frame {
+    use windows_sys::Win32::System::Diagnostics::Debug::CONTEXT;
+
+    pub(super) type Word = usize;
+
+    /// The address `context` is at.
+    pub(super) fn pc(context: &CONTEXT) -> Word {
+        caller(context).unwrap_or(0)
+    }
+
+    /// The address `context` is at, as a pointer's integer.
+    pub(super) fn caller(context: &CONTEXT) -> Option<usize> {
+        usize::try_from(context.Pc).ok()
+    }
+
+    /// Moves `context` to the caller of a frame that has no unwind entry: on arm64 a leaf
+    /// function, which keeps its return address in the link register, x30, and never saves it;
+    /// false where it holds none, or the faulting address itself.
+    pub(super) fn leaf_return(context: &mut CONTEXT) -> bool {
+        // SAFETY: both views of the union are the same 31 integer registers.
+        let lr = unsafe { context.Anonymous.X[30] };
+        if lr == 0 || lr == context.Pc {
+            return false;
+        }
+        context.Pc = lr;
+        true
+    }
+}
+
 /// Appends ` <site>,` for each caller of the frame `context` is at, up to [`CALLERS`], unwound by
 /// the modules' unwind tables. The faulting frame alone may have none (a leaf function, or a call
-/// to an address no module holds), where its return address is at the top of its stack.
+/// to an address no module holds), where its return address is where [`frame::leaf_return`]
+/// reads it.
 fn write_callers(line: &mut Line, mut context: CONTEXT) {
     let mut named = 0usize;
     while named < CALLERS {
-        let pc = context.Rip;
-        let mut base = 0u64;
+        let pc = frame::pc(&context);
+        let mut base: frame::Word = 0;
         // SAFETY: a query of the loader's function tables into a live out-parameter.
         let entry = unsafe { RtlLookupFunctionEntry(pc, &mut base, std::ptr::null_mut()) };
         if entry.is_null() {
-            if named > 0 {
+            if named > 0 || !frame::leaf_return(&mut context) {
                 break;
             }
-            let Ok(sp) = usize::try_from(context.Rsp) else {
-                break;
-            };
-            // SAFETY: none can be given: the faulting frame's stack pointer, read where its
-            // thread's stack should be. A read that faults is left to the process's other
-            // handlers ([`Inside`]), after the first line.
-            context.Rip = unsafe { std::ptr::with_exposed_provenance::<u64>(sp).read_unaligned() };
-            context.Rsp = context.Rsp.wrapping_add(8);
         } else {
             let mut data: *mut c_void = std::ptr::null_mut();
-            let mut frame = 0u64;
+            let mut frame: frame::Word = 0;
             // SAFETY: `entry` is the function entry of `pc` in the module at `base` (the query
             // above), and `context` a live copy the unwind rewrites to the caller's. A frame the
             // unwind cannot read faults, as above.
@@ -360,7 +418,7 @@ fn write_callers(line: &mut Line, mut context: CONTEXT) {
                 )
             };
         }
-        let Ok(caller) = usize::try_from(context.Rip) else {
+        let Some(caller) = frame::caller(&context) else {
             break;
         };
         if caller == 0 {

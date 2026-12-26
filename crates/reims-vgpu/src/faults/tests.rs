@@ -14,8 +14,14 @@ use super::*;
 fn store_at(addr: usize) {
     // SAFETY: none: the store faults on purpose, at an address no page maps, and the child ends
     // there.
+    #[cfg(target_arch = "x86_64")]
     unsafe {
         std::arch::asm!("mov byte ptr [{addr}], 1", addr = in(reg) addr, options(nostack));
+    }
+    // SAFETY: as above.
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        std::arch::asm!("strb wzr, [{addr}]", addr = in(reg) addr, options(nostack));
     }
 }
 
