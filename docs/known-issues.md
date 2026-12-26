@@ -393,10 +393,14 @@ a file and a made-up microphone, and the Mac's part through macOS 26's sound ser
 devices, sample by sample. We haven't listened to it on speakers or headphones, nor spoken into a
 microphone.
 
-## An Apple silicon VM has no sound on an x86-64 host
+## An Apple silicon VM has no sound on an x86-64 host or on Windows on arm64
 
-Emulated on an x86-64 host, an Apple silicon VM has neither a speaker nor a microphone. On an arm64
-Linux host it has both, and we haven't tried to record there. `reims-ctl show` says what a VM has.
+An Apple silicon VM gets sound only where its CPU runs on the host's own: on a Mac and on an arm64
+Linux host. Where reims-ctl emulates its CPU, on an x86-64 host and on Windows on arm64, it has
+neither a speaker nor a microphone, and reims-ctl says "no sound: an arm64 VM has sound only on a Mac
+or an arm64 Linux host". We haven't tried the sound devices under emulation, so this is a gap, not
+a known fault. On an arm64 Linux host the VM has both, and we haven't tried to record there.
+`reims-ctl show` says what a VM has.
 
 ## Safari pages can hang in an Apple silicon VM on an x86-64 host
 

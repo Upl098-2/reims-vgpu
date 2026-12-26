@@ -3584,7 +3584,7 @@ macOS guests: audio", above), one with an output stream alone and one with an
 input stream alone: under KVM on the same backend, and on a Mac, under HVF, on
 QEMU's CoreAudio backend. They follow the GPU, at the slots QEMU picks, and
 there is no HDA, since Ambrosia plays no boot chime. Under TCG, on an x86-64
-host, it has none.
+host or Windows on arm64, it has none.
 arm64 macOS's `AppleVirtIO` kext has `AppleVirtIOSound`, matching virtio
 device type 0x19 (`IOVirtIOPrimaryMatch` `0x00191af4`), and its
 `AppleVirtIOPCITransport` matches every `0x1af4` PCI device (on 14.0 and
