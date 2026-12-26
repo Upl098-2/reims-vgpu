@@ -343,11 +343,15 @@ impl Boots for Qemu<'_> {
 
 /// The end of the first boot of the QEMU `qmp` is connected to: its SHUTDOWN reason, or
 /// [`CRASHED`] once its [`CONSOLE`], read at each `every`, tells of the eraser's crash, for which
-/// this powers QEMU off. A QEMU with no such buffer gives its SHUTDOWN reason alone.
+/// this powers QEMU off. A QEMU with no such buffer gives its SHUTDOWN reason alone. Between two
+/// reads it waits for QEMU's SHUTDOWN, so that no read goes to a QEMU that has ended
+/// ([`qmp::Qmp::shutdown_within`]).
 fn end_or_crash(qmp: &mut qmp::Qmp, every: Duration) -> Result<Option<String>> {
     let mut console = Console::default();
     loop {
-        std::thread::sleep(every);
+        if let Some(end) = qmp.shutdown_within(Some(every))? {
+            return Ok(end);
+        }
         let read = json!({ "device": CONSOLE, "size": CONSOLE_SIZE, "format": "base64" });
         let read = qmp.execute("ringbuf-read", Some(read));
         if let Some(reason) = qmp.shut_down() {
@@ -716,6 +720,54 @@ mod tests {
         assert_eq!(end(), (Some(CRASHED.into()), true), "past a zero byte");
         assert_eq!(end(), (Some("guest-reset".into()), false));
         assert_eq!(end(), (Some("guest-reset".into()), false));
+    }
+
+    /// At the guest's reset QEMU sends SHUTDOWN and ends soon after. The wait on an emulated
+    /// first boot, which reads the guest's console every few seconds, gives that SHUTDOWN's reason
+    /// and sends QEMU nothing after it. On Windows a command written after QEMU closed the
+    /// connection can fail with a reset (WSAECONNRESET), and the read after it with the same,
+    /// the SHUTDOWN not read yet dropped: the wait then said that QEMU had ended without one, as if
+    /// it had crashed. Measured on Windows 11 on arm64 (26300) with a fake QEMU that closed
+    /// the connection at once after its SHUTDOWN and a wait that slept between reads: 4 of 320
+    /// waits.
+    #[test]
+    fn the_wait_sends_nothing_after_qemus_shutdown() {
+        use std::io::{BufRead, BufReader, Write};
+        const TRIES: usize = 3;
+        let dir = crate::testenv::SocketDir::new("fb-closed");
+        let sock = dir.0.join("fb.sock");
+        let listener = crate::os::UnixListener::bind(&sock).unwrap();
+        let (told, after) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let reset = "{\"event\": \"SHUTDOWN\", \"data\": {\"reason\": \"guest-reset\"}}\n";
+            for mut conn in listener.incoming().map_while(Result::ok).take(TRIES) {
+                let _ = conn.write_all(b"{\"QMP\": {}}\n");
+                let mut lines = BufReader::new(conn.try_clone().unwrap()).lines();
+                // qmp_capabilities, then one read of the console, each answered.
+                for _ in 0..2 {
+                    let Some(Ok(line)) = lines.next() else { break };
+                    let asked: Value = serde_json::from_str(&line).unwrap();
+                    let answer = json!({ "return": "", "id": asked["id"] });
+                    let _ = conn.write_all(format!("{answer}\n").as_bytes());
+                }
+                // The guest resets. What the wait sends before it closes the connection, or
+                // within ten of its reads' intervals, comes after the SHUTDOWN.
+                let _ = conn.write_all(reset.as_bytes());
+                conn.set_read_timeout(Some(Duration::from_millis(200)))
+                    .unwrap();
+                told.send(lines.next().and_then(Result::ok)).unwrap();
+            }
+        });
+        for _ in 0..TRIES {
+            let mut q = qmp::Qmp::connect(&sock, Duration::from_secs(5)).unwrap();
+            let end = end_or_crash(&mut q, Duration::from_millis(20));
+            drop(q);
+            assert_eq!(
+                format!("{end:?}"),
+                format!("{:?}", Ok::<_, ()>(Some("guest-reset")))
+            );
+            assert_eq!(after.recv().unwrap(), None, "sent after QEMU's SHUTDOWN");
+        }
     }
 
     /// Boots that reset before EACS began are started again up to [`EARLY_MAX`] in a row, each

@@ -15,7 +15,7 @@ use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct Qmp {
     reader: BufReader<UnixStream>,
@@ -150,13 +150,33 @@ impl Qmp {
     /// does when it is killed or crashes. QEMU sends each event to every client in command mode,
     /// which [`Qmp::connect`] leaves this one in.
     pub fn shutdown_reason(&mut self) -> Result<Option<String>> {
-        self.reader.get_ref().set_read_timeout(None)?;
-        loop {
+        // With no deadline, the wait ends with QEMU's end alone.
+        Ok(self.shutdown_within(None)?.flatten())
+    }
+
+    /// [`Qmp::shutdown_reason`] for up to `within`, where it is given: `None` where QEMU still
+    /// runs then, and the wait's answer, `Some`, where QEMU ended before. The commands that follow
+    /// wait for their answers as long as before. A client that sends commands as QEMU ends (a
+    /// read of the guest's console every few seconds, say) waits so between them: on Windows a
+    /// command written after QEMU closed the connection can reset it, and Winsock then drops what
+    /// QEMU sent before it closed, its SHUTDOWN among them (first_boot.rs's
+    /// `the_wait_sends_nothing_after_qemus_shutdown` has the measurement).
+    pub fn shutdown_within(&mut self, within: Option<Duration>) -> Result<Option<Option<String>>> {
+        let until = within.map(|w| Instant::now() + w);
+        let ended = loop {
             if let Some(reason) = self.shut_down() {
-                return Ok(Some(reason));
+                break Some(Some(reason));
             }
+            let left = match until {
+                Some(until) => match until.checked_duration_since(Instant::now()) {
+                    Some(left) if !left.is_zero() => Some(left),
+                    _ => break None,
+                },
+                None => None,
+            };
+            self.reader.get_ref().set_read_timeout(left)?;
             match self.next_line() {
-                Ok(None) => return Ok(None),
+                Ok(None) => break Some(None),
                 Ok(Some(_)) => {}
                 Err(e)
                     if matches!(
@@ -164,11 +184,16 @@ impl Qmp {
                         ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
                     ) =>
                 {
-                    return Ok(None);
+                    break Some(None);
                 }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
                 Err(e) => return Err(self.failed(e)),
             }
+        };
+        if ended.is_none() {
+            self.reader.get_ref().set_read_timeout(Some(self.timeout))?;
         }
+        Ok(ended)
     }
 
     /// The reason of QEMU's SHUTDOWN event, where this client read it while it waited for an
