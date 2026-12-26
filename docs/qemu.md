@@ -3343,7 +3343,19 @@ made the Data volume over two runs, and the VM, with 10 vCPUs and 4 GiB,
 booted to Setup Assistant with no fatal line. The library took Qualcomm's own
 Vulkan 1.3 driver and refused the Direct3D 12 one (Vulkan 1.2), below the
 runtime's floor. Its QEMU is built without WHPX (`--disable-whpx`): the
-fork's WHPX suspend reads the x86-64 CPU's TSC. `scripts/install-ctl.sh` builds that
+fork's WHPX suspend reads the x86-64 CPU's TSC. And WHPX could not run macOS
+there anyway, **measured** on that Surface Pro on 2026-12-26: with the build
+mended (the TSC behind an arch hook, `whpx_send_msi_direct` answered on Arm,
+and WHPX's vGIC placed by the machine's `get_vgic_bases`, vmapple's being
+elsewhere than `virt`'s), vmapple under `-accel whpx` ran Ambrosia through to
+the kernel's entry, and then vCPU 0 stood at the kernel's synchronous
+exception vector, a plain `b`, with every register unchanged across samples:
+the fetch of the vector itself faults. The Snapdragon X1E80100's cores have
+no 16 KiB translation granule (`ID_AA64MMFR0_EL1` `0x111100001024`, from
+Windows' `CP 4038` value of each core: TGran16 is 0), and macOS's kernel maps
+itself in 16 KiB pages, so nothing translates once its MMU is on. TCG emulates
+the MMU, so the guest runs there. Only a CPU whose TGran16 is not 0 can run a
+macOS guest under WHPX. `scripts/install-ctl.sh` builds that
 `qemu-system-aarch64` with `--enable-gnutls`, since vmapple's AES engine
 needs a crypto library, and on a Mac with `--enable-hvf`, signing it with
 HVF's entitlement.
