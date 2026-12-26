@@ -113,8 +113,9 @@ jobs:
           - { platform: linux-arm64, runner: ubuntu-26.04-arm, shell: bash,
               container: 'debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2' }
           - { platform: macos-arm64, runner: macos-26, shell: bash }
-          # In MSYS2's CLANG64, as scripts/install.ps1 runs install-ctl.sh.
-          - { platform: windows-x86_64, runner: windows-2025, shell: 'msys2 {0}' }
+          # In MSYS2's CLANG64, or CLANGARM64 on arm64, as scripts/install.ps1 runs install-ctl.sh.
+          - { platform: windows-x86_64, runner: windows-2025, shell: 'msys2 {0}', msystem: CLANG64 }
+          - { platform: windows-arm64, runner: windows-11-arm, shell: 'msys2 {0}', msystem: CLANGARM64 }
     # None on macOS and Windows, whose builds run on the runner itself.
     container: ${{ matrix.container }}
     defaults:
@@ -154,12 +155,12 @@ jobs:
           submodules: true
           persist-credentials: false
       # MSYS2, brought up to date as install.ps1 does before install-ctl.sh; install-ctl.sh
-      # installs CLANG64's packages.
+      # installs the environment's packages, CLANG64's or CLANGARM64's.
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         timeout-minutes: 10
         if: runner.os == 'Windows'
         with:
-          msystem: CLANG64
+          msystem: ${{ matrix.msystem }}
           path-type: inherit
           update: true
       # A user's install, with its questions answered yes, into the staging directory: QEMU into
@@ -416,10 +417,10 @@ jobs:
         working-directory: dist
         run: |
           set -- "reims-vgpu-$VERSION"-*
-          [ $# = 4 ] || { ls -l; echo "::error::$# archives, not the four platforms'"; exit 1; }
+          [ $# = 5 ] || { ls -l; echo "::error::$# archives, not the five platforms'"; exit 1; }
           # Reims OS's: the ISO, its package list, three packages, and the database's two.
-          want=4
-          [ "$REIMSOS" != true ] || want=11
+          want=5
+          [ "$REIMSOS" != true ] || want=12
           set -- *
           [ $# = "$want" ] || { ls -l; echo "::error::$# files, not $want"; exit 1; }
           [ "$REIMSOS" = true ] || echo "::warning::Reims OS's jobs failed: the release gets the archives alone, and its notes say why"

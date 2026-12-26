@@ -56,18 +56,22 @@ On Linux or an Apple silicon Mac, run this in a terminal:
 curl -fsSL https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/get.sh | sh
 ```
 
-On an x86-64 Windows PC, run this in PowerShell:
+On a Windows PC, x86-64 or arm64, run this in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/get.ps1 | iex
 ```
 
-On a Windows PC on arm64, which no release is made for yet, this builds `reims-ctl` and its QEMU
-from the source instead, in MSYS2's CLANGARM64 shell, which it installs (an hour or so):
+A Windows PC on arm64 runs arm64 VMs alone, emulated. Where the weekly release has no archive for
+it yet, the command says so; the newest nightly may have one:
 
 ```powershell
-irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/install.ps1 | iex
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/get.ps1))) -Channel nightly
 ```
+
+Without either, `irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/install.ps1 | iex`
+builds `reims-ctl` and its QEMU from the source, in MSYS2's CLANGARM64 shell, which it installs (an
+hour or so).
 
 It downloads the newest release, QEMU included, into `reims-ctl` in your home folder, checks it
 against the release's checksums, and opens `reims-ctl-gui`, the window where you create and run your

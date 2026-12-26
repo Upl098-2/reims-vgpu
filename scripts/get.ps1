@@ -1,5 +1,5 @@
 # Downloads the newest prebuilt release of reims-ctl, the QEMU it runs included, into a folder of
-# yours, and opens it. On x86-64 Windows 10 or 11, in PowerShell:
+# yours, and opens it. On x86-64 Windows 10 or 11, or Windows 11 on arm64, in PowerShell:
 #
 #   irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/get.ps1 | iex
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/get.ps1))) -Channel nightly
@@ -73,13 +73,17 @@ function Add-Name {
 }
 
 # The system's architecture, from its environment's key in the registry: a PowerShell that
-# Windows on arm64 runs emulated says AMD64 in its own environment.
+# Windows on arm64 runs emulated says AMD64 in its own environment. On arm64 any PowerShell but a
+# 32-bit one will do, as each reads the registry and runs the programs alike.
 $arch = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment").PROCESSOR_ARCHITECTURE
-if ($arch -eq "ARM64") {
-    Die "the releases have no archive for Windows on arm64 yet: build reims-ctl from its source with scripts\install.ps1 (irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/install.ps1 | iex)"
+$platform = switch ($arch) {
+    "AMD64" { "windows-x86_64" }
+    "ARM64" { "windows-arm64" }
+    default { Die "reims-ctl runs on x86-64 Windows and on Windows on arm64; this is $arch" }
 }
-if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -ne "AMD64") {
-    Die "reims-ctl runs on x86-64 Windows, in the 64-bit PowerShell; this is $env:PROCESSOR_ARCHITECTURE"
+if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq "x86" -or
+    ($arch -eq "AMD64" -and $env:PROCESSOR_ARCHITECTURE -ne "AMD64")) {
+    Die "run this in the 64-bit PowerShell; this one is $env:PROCESSOR_ARCHITECTURE"
 }
 if ($Channel -notin "", "stable", "nightly") { Die "-Channel is stable or nightly, not '$Channel'" }
 if (-not (Test-Path $curl)) { Die "this Windows has no curl.exe, which Windows 10 has since 2018: update Windows, then run this again" }
@@ -115,13 +119,17 @@ if ($kind -eq "nightly") {
 }
 $version = $tag -replace "^nightly-", ""
 if ($version -notmatch "^\d{4}-\d\d-\d\d\.[0-9a-f]{7}$") { Die "GitHub named no $kind release: try again later" }
-$name = "reims-vgpu-$version-windows-x86_64"
+$name = "reims-vgpu-$version-$platform"
 
 # Beside the folder, so that the move into place is one rename.
 $work = "$Dir.download-$PID"
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 try {
     $line = Get-Page @("-L", "$releases/download/$tag/SHA256SUMS") | Where-Object { $_ -match "\s\*?$([regex]::Escape("$name.zip"))$" }
+    if (-not $line -and $platform -eq "windows-arm64") {
+        $try = if ($kind -eq "weekly") { "try -Channel nightly, or " } else { "" }
+        Die "the release $tag has no archive for Windows on arm64 ($name.zip): $($try)build reims-ctl from its source with scripts\install.ps1 (irm https://raw.githubusercontent.com/steelbrain/reims-vgpu/master/scripts/install.ps1 | iex)"
+    }
     if (-not $line) { Die "the release $tag has no archive for Windows ($name.zip)" }
     $sum = ($line -split "\s")[0]
     Say "Downloading reims-ctl $version, the newest $kind release"

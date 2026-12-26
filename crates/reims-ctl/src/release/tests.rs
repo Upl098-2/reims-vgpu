@@ -327,7 +327,11 @@ fn a_download_goes_on_where_it_stopped() {
 fn an_update_reads_what_release_sh_writes() {
     let release = repo_file(".github/release.sh");
     let package = script_function(&release, "package");
-    for (platform, end) in [("linux-x86_64", ".tar.gz"), ("windows-x86_64", ".zip")] {
+    for (platform, end) in [
+        ("linux-x86_64", ".tar.gz"),
+        ("windows-x86_64", ".zip"),
+        ("windows-arm64", ".zip"),
+    ] {
         let env = Env::new("release-sh");
         // The archive's name and its tree, but not packed.
         let pack = |version: &str| {

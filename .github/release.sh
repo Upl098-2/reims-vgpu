@@ -55,7 +55,7 @@
 #       weeklies and nightlies of every kind, against their answers, and what publish says of
 #       GitHub's refusal on a repository whose workflow files moved and on one where they did not.
 #   .github/release.sh publish nightly|weekly VERSION COMMIT DIR [--dry-run]
-#       Publishes the release of COMMIT with the files in DIR (the four archives, Reims OS's ISO,
+#       Publishes the release of COMMIT with the files in DIR (the five archives, Reims OS's ISO,
 #       package list and packages where its jobs passed, and SHA256SUMS over them): the nightly,
 #       tagged nightly-VERSION and marked as a pre-release, or the weekly, tagged VERSION, marked as
 #       the latest release, with GitHub's notes since the last weekly after its own. Its own have a
@@ -75,7 +75,8 @@
 #       Deletes the release rehearsal-VERSION and its tag, where they exist, in that same run
 #       alone, and reads back that neither does.
 #
-# A platform is install-ctl.sh's: linux-x86_64, linux-arm64, macos-arm64 or windows-x86_64.
+# A platform is install-ctl.sh's: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64 or
+# windows-arm64.
 # publish and prune change GitHub's releases only in the workflow's run on its schedule, on
 # master (GITHUB_EVENT_NAME and GITHUB_REF, which GitHub sets), whose steps alone run them without
 # --dry-run; anywhere else they stop before any change. rehearse and rehearsal-cleanup change them
@@ -124,6 +125,16 @@ native() {
   if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi
 }
 
+# msys2_root: the folder of the MSYS2 environment this bash runs in, whose packages
+# install-ctl.sh installed and copied QEMU's DLLs from: CLANGARM64's on Windows on arm64, else
+# CLANG64's.
+msys2_root() {
+  case ${MSYSTEM:-} in
+    CLANGARM64) echo /clangarm64 ;;
+    *) echo /clang64 ;;
+  esac
+}
+
 # unix PATH: PATH as this bash takes it, from a Windows path on Windows; else as it is.
 unix() {
   if command -v cygpath >/dev/null; then cygpath -u "$1"; else printf '%s' "$1"; fi
@@ -150,7 +161,8 @@ deb_of() {
 # naming where it came from.
 # LGPL-3.0 is GPL-3.0's terms with permissions added, so GPL-3.0's text goes with it.
 msys2_ours() {
-  case ${1#mingw-w64-clang-x86_64-} in
+  local name=${1#mingw-w64-clang-x86_64-}
+  case ${name#mingw-w64-clang-aarch64-} in
     # gmp's LGPL3 or GPL: the LGPL version 3 or later, or the GPL version 2 or later (its README).
     gmp | nettle)
       printf '%s\n' LICENSES/LGPL-3.0-or-later.txt LICENSES/GPL-3.0-or-later.txt LICENSES/GPL-2.0-or-later.txt
@@ -180,7 +192,8 @@ msys2_ours() {
 # (share/doc and the like) named COPYING, LICENSE, LICENCE or NOTICE. A package with none of
 # them stops the packing.
 msys2_licences() {
-  local pkg=$1 dir=$2 files f to names=() ours
+  local pkg=$1 dir=$2 files f to names=() ours msys
+  msys=$(msys2_root)
   ours=$(msys2_ours "$pkg")
   if [[ -n $ours ]]; then
     mkdir -p "$dir"
@@ -194,12 +207,12 @@ msys2_licences() {
     done <<<"$ours"
     return 0
   fi
-  files=$(pacman -Qlq "$pkg" | grep '^/clang64/share/licenses/.*[^/]$' ||
-    pacman -Qlq "$pkg" | grep -iE '^/clang64/.*/(copying|licen[cs]e|notice)[^/]*$' || true)
+  files=$(pacman -Qlq "$pkg" | grep "^$msys/share/licenses/.*[^/]\$" ||
+    pacman -Qlq "$pkg" | grep -iE "^$msys/.*/(copying|licen[cs]e|notice)[^/]*\$" || true)
   [[ -n $files ]] || die "$pkg installs no licence file, and release.sh keeps no text for it (msys2_ours)"
   while read -r f; do
-    to=${f#/clang64/share/licenses/}
-    to=${to#/clang64/}
+    to=${f#"$msys"/share/licenses/}
+    to=${to#"$msys"/}
     mkdir -p "$(dirname "$dir/$to")"
     cp "$f" "$dir/$to"
     names+=("$to")
@@ -309,6 +322,7 @@ rust_licences() {
     linux-arm64) target=aarch64-unknown-linux-gnu ;;
     macos-arm64) target=aarch64-apple-darwin ;;
     windows-x86_64) target=x86_64-pc-windows-gnullvm ;;
+    windows-arm64) target=aarch64-pc-windows-gnullvm ;;
     *) die "no Rust target for $platform" ;;
   esac
   mkdir -p "$dir"
@@ -440,13 +454,13 @@ third_party() { # PLATFORM ARCHIVE-ROOT CARRIED
   echo "  a kext of a project of its own. Its licence: third-party/graft/."
   case $platform in
     windows-*)
-      echo "- MSYS2's CLANG64 packages whose DLLs QEMU, qemu-img and reims-vgpu-compile load, copied"
+      echo "- MSYS2's ${MSYSTEM:-CLANG64} packages whose DLLs QEMU, qemu-img and reims-vgpu-compile load, copied"
       echo "  into qemu/bin by scripts/install-ctl.sh, with the version installed on the build host,"
       echo "  and the licence texts of each in third-party/msys2/<package>/: the package's own, or"
       echo "  where it installs no licence text, reims-vgpu's copies of the texts its licence names:"
       local dll pkg
       for dll in "$root"/qemu/bin/*.dll; do
-        pkg=$(pacman -Qqo "/clang64/bin/${dll##*/}" 2>/dev/null) ||
+        pkg=$(pacman -Qqo "$(msys2_root)/bin/${dll##*/}" 2>/dev/null) ||
           die "${dll##*/} in qemu/bin is from no MSYS2 package"
         echo "$pkg ${dll##*/}"
       done | sort | awk '
@@ -454,7 +468,7 @@ third_party() { # PLATFORM ARCHIVE-ROOT CARRIED
         { dlls = dlls " " $2 }
         END { if (pkg != "") print pkg "\t" dlls }' |
         while IFS=$'\t' read -r pkg dlls; do
-          echo "  - $(pacman -Q "$pkg") ($(pacman -Qi "$pkg" | sed -n 's/^Licenses *: *//p')): $dlls"
+          echo "  - $(pacman -Q "$pkg") ($(LC_ALL=C pacman -Qi "$pkg" | sed -n 's/^Licenses *: *//p')): $dlls"
           msys2_licences "$pkg" "$root/third-party/msys2/$pkg"
         done
       ;;
@@ -504,8 +518,12 @@ third_party() { # PLATFORM ARCHIVE-ROOT CARRIED
       done | sort -uV | tail -1)
       echo "- macOS $minos or later, the newest any of the programs was built for."
       ;;
-    windows-*)
+    windows-x86_64)
       echo "- Windows' own libraries, and the Windows Hypervisor Platform turned on."
+      ;;
+    windows-arm64)
+      echo "- Windows 11's own libraries. Its VMs are arm64's, which QEMU emulates (TCG): they need"
+      echo "  no Windows Hypervisor Platform."
       ;;
   esac
 }
@@ -1029,7 +1047,8 @@ $(desktop_lacks)
   their versions and licences. The source of each of those MSYS2 packages is MSYS2's own source
   package, at the version THIRD-PARTY.txt lists.
   They are not signed, so Windows can warn before it runs one of them, or refuse to. See "Windows
-  can stop a prebuilt archive's programs" in docs/known-issues.md.
+  can stop a prebuilt archive's programs" in docs/known-issues.md. The windows-arm64 archive, for
+  Windows 11 on arm64, runs arm64 VMs alone, which QEMU emulates there.
 - These are built on GitHub's runners, which don't boot them on a GPU.
 - reims-ctl update, run from an unpacked archive, puts the newest weekly release in its place, or
   with --channel nightly the newest nightly.
@@ -1309,8 +1328,8 @@ rehearse() { # VERSION COMMIT DIR
   rehearsing rehearse
   tag=rehearsal-$version
   files=("$dir"/*)
-  [[ -f $dir/SHA256SUMS && (${#files[@]} == 5 || ${#files[@]} == 12) ]] ||
-    die "rehearse: $dir holds ${#files[@]} files, not the four archives, Reims OS's seven where its jobs passed, and SHA256SUMS"
+  [[ -f $dir/SHA256SUMS && (${#files[@]} == 6 || ${#files[@]} == 13) ]] ||
+    die "rehearse: $dir holds ${#files[@]} files, not the five archives, Reims OS's seven where its jobs passed, and SHA256SUMS"
   notes=$(mktemp)
   notes nightly "$version" "$commit" "$dir" >"$notes"
   gh release create "$tag" "${files[@]}" --target "$commit" --prerelease --latest=false \

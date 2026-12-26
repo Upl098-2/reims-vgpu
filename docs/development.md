@@ -337,9 +337,10 @@ nightly:
   their tags, the nightlies published more than 7 days before, but the head's own, so an idle
   master keeps one. Weeklies are never deleted.
 - Each release has an archive per platform, `reims-vgpu-<version>-<platform>.tar.gz` (a `.zip` on
-  Windows) for `linux-x86_64`, `linux-arm64`, `macos-arm64` and `windows-x86_64`, and
-  `SHA256SUMS`. An archive is what `scripts/install-ctl.sh` installs on that platform's GitHub
-  runner, on Linux in Debian 13's container: `bin/` (reims-ctl and reims-ctl-gui, and
+  Windows) for `linux-x86_64`, `linux-arm64`, `macos-arm64`, `windows-x86_64` and
+  `windows-arm64`, and `SHA256SUMS`. An archive is what `scripts/install-ctl.sh` installs on that
+  platform's GitHub runner (Windows on arm64's on `windows-11-arm`, in MSYS2's CLANGARM64), on
+  Linux in Debian 13's container: `bin/` (reims-ctl and reims-ctl-gui, and
   reims-util where x86-64 VMs run) and `qemu/`, the QEMU build with reims-vgpu's device, without the headers,
   static libraries and pkg-config files its install holds for builds, which reims-ctl runs from
   beside its `bin/` (`crates/reims-ctl/src/install.rs`, `packed_qemu`). Beside them, at their

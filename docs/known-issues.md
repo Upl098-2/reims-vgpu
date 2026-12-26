@@ -321,7 +321,7 @@ The programs in our Windows archive aren't signed, and Windows checks unsigned p
   To avoid the question for a zip, clear Windows' mark on it before you unpack it, in PowerShell:
 
   ```powershell
-  Unblock-File .\reims-vgpu-<version>-windows-x86_64.zip
+  Unblock-File .\reims-vgpu-<version>-windows-x86_64.zip   # -windows-arm64.zip on arm64
   ```
 
 - **Smart App Control**, which is on in some installs of Windows 11, blocks an unsigned program that
