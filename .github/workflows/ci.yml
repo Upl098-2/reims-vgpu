@@ -664,3 +664,56 @@ jobs:
           REIMS_CTL_TEST_QEMU_IMG: ${{ runner.temp }}\qemu-img\qemu-img.exe
         run: make check-ctl
       - *bound
+
+  # reims-ctl on Windows on arm64, in MSYS2's CLANGARM64 with the pinned nightly's
+  # aarch64-pc-windows-gnullvm host toolchain, as scripts/install-ctl.sh builds there: the one run
+  # that builds and lints it natively (the lab's lints run it with stand-in compilers,
+  # scripts/internal/mac-lints.sh). No release of ours has an arm64 qemu-img, so the tests that
+  # run one skip here.
+  windows-arm64-ctl:
+    name: Windows on arm64, make check-ctl
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    defaults: *clang64
+    env:
+      CC: clang
+      CXX: clang++
+      AR: llvm-ar
+      CC_aarch64_pc_windows_gnullvm: clang
+      CXX_aarch64_pc_windows_gnullvm: clang++
+      AR_aarch64_pc_windows_gnullvm: llvm-ar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        timeout-minutes: 10
+        with:
+          msystem: CLANGARM64
+          path-type: inherit
+          install: >-
+            make diffutils mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-lld
+      # The arm64 image may come without rustup: then rustup's own arm64 installer, and no toolchain
+      # but the pinned one.
+      - name: Install Rust
+        timeout-minutes: 10
+        run: |
+          . .github/retry.sh
+          if ! command -v rustup >/dev/null; then
+            tmp=$(cygpath -u "$RUNNER_TEMP")
+            retry curl -fsSL -o "$tmp/rustup-init.exe" \
+              https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe
+            "$tmp/rustup-init.exe" -y --profile minimal --default-toolchain none --no-modify-path
+            cargo_bin=$(cygpath -u "$USERPROFILE")/.cargo/bin
+            export PATH=$cargo_bin:$PATH
+            cygpath -w "$cargo_bin" >> "$GITHUB_PATH"
+          fi
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          echo "RUSTUP_TOOLCHAIN=$channel-aarch64-pc-windows-gnullvm" >> "$GITHUB_ENV"
+          retry rustup toolchain install --profile minimal --component clippy,rustfmt "$channel-aarch64-pc-windows-gnullvm"
+      - *nextest
+      - *rust-cache-ctl
+      - *fetch-ctl-crates
+      # rustfmt, clippy (this host's, aarch64-pc-windows-gnullvm) and the tests, in each of
+      # reims-ctl's three workspaces.
+      - name: make check-ctl
+        run: make check-ctl
+      - *bound

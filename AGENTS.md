@@ -176,7 +176,9 @@ The table's notes:
    `AR_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-ar`; where
    `x86_64-w64-mingw32-gcc` is not on the PATH, a Linux host's among them,
    the target says so and fails. `scripts/internal/mac-lints.sh ctl` runs the
-   target on Linux for Linux, Windows and the Mac, with a compiler that makes
+   target on Linux for Linux, Windows, Windows on arm64
+   (`aarch64-pc-windows-gnullvm`, which no default run lints off Windows) and
+   the Mac, with a compiler that makes
    empty objects in MinGW's place and the Mac's, as clippy and rustdoc link
    nothing.
 6. The install and boot run before the landing on each Linux and Mac host the

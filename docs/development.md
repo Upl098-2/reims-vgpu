@@ -60,7 +60,8 @@ scripts/internal/           what developing the project runs
   dispatch.sh               potluck's dispatch for a job that names its machine,
                             and to no machine that takes no job of ours
   mac-lints.sh              clippy and rustdoc for the Mac, and reims-ctl's
-                            lints for the Mac and Windows, on Linux
+                            lints for the Mac and Windows (x86-64 and
+                            arm64), on Linux
   conformance.sh            the video decoders' conformance suite in a job,
                             its streams kept between runs
   mac-tests.sh              the library's tests on a Mac's GPU, in land.py's
@@ -238,7 +239,10 @@ light and dark, with no window. The window has no names for a screen reader, as 
   workspace. The two for Windows
   need MinGW's `x86_64-w64-mingw32-gcc` and `-ar` on the PATH (on a Mac, Homebrew's `mingw-w64`), for
   the C ring's build script compiles; where they are missing, the target says so and fails. `make check-ctl-lints` runs its lints alone,
-  every one of them whatever failed before, and names those that failed.
+  every one of them whatever failed before, and names those that failed. Windows on arm64's
+  target, `aarch64-pc-windows-gnullvm`, is not in its default run, as neither Homebrew nor Ubuntu
+  has a MinGW `aarch64-w64-mingw32-gcc`: `scripts/internal/mac-lints.sh ctl` lints it with
+  stand-in compilers, and CI's "Windows on arm64, make check-ctl" natively.
 - **Unit tests** sit beside the code. A test of the Vulkan platform runs on an rt device of the
   host's GPU ([testing.md](testing.md)).
 - **VM boots** are the only check of what a guest's frameworks choose and of QEMU's side of the C
@@ -290,6 +294,7 @@ in progress; on `master` a new run waits for the one in progress to end.
 | macOS, guest tests | `make -C guest test` on the `xcode-27` image, with its Xcode 27.2 and Metal compiler |
 | Windows, clippy and tests | in MSYS2's CLANG64 with the pinned nightly's `x86_64-pc-windows-gnullvm` host toolchain: clippy with every feature, and the tests of `reims-vgpu-graphics`, `reims-vgpu-vulkan`, `reims-vgpu-window`, `reims-vgpu`, `reims-vgpu-c`, `reims-vgpu-video` and `reims-vgpu-wireless` |
 | Windows, make check-ctl | `make check-ctl` in CLANG64, with the `qemu-img` of a release of ours, kept in GitHub's cache |
+| Windows on arm64, make check-ctl | `make check-ctl` in CLANGARM64 on GitHub's `windows-11-arm`, with the pinned nightly's `aarch64-pc-windows-gnullvm` host toolchain; no release has an arm64 `qemu-img`, so the tests that run one skip |
 
 The tests run under nextest's `ci` profile (`.config/nextest.toml`), which the workflow selects with
 `NEXTEST_PROFILE=ci`: every test but those that make an rt device. The lavapipe job runs those with

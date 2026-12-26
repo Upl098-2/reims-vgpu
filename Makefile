@@ -150,26 +150,37 @@ vulkan-links:
 # says so in place of a second run. rustdoc runs for the same two targets, its
 # warnings denied, private items and every feature in: a link in a doc to an
 # item that only some hosts build breaks on the others alone.
+# Windows on arm64's build, aarch64-pc-windows-gnullvm, is not in the default
+# run: neither Homebrew nor Ubuntu has a MinGW gcc for it. CTL_TARGETS names it
+# where its compiler is on the PATH, as scripts/internal/mac-lints.sh ctl does
+# with its stand-ins, and CI's "Windows on arm64, make check-ctl" lints it
+# natively, in MSYS2's CLANGARM64, where it is the host.
 CTL_WORKSPACES := crates/reims-ctl crates/reims-ctl-gui crates/reims-restore
 CTL_WINDOWS := x86_64-pc-windows-gnullvm
 CTL_MINGW := x86_64-w64-mingw32
+CTL_WINDOWS_ARM64 := aarch64-pc-windows-gnullvm
+CTL_MINGW_ARM64 := aarch64-w64-mingw32
 # What the lints build for, and with which C compiler: on Windows its own host is that target.
 ifeq ($(OS),Windows_NT)
 CTL_TARGETS := host
 CTL_ENV := env
 else
 CTL_TARGETS := host $(CTL_WINDOWS)
-CTL_ENV := env CC_x86_64_pc_windows_gnullvm=$(CTL_MINGW)-gcc AR_x86_64_pc_windows_gnullvm=$(CTL_MINGW)-ar
+CTL_ENV := env CC_x86_64_pc_windows_gnullvm=$(CTL_MINGW)-gcc AR_x86_64_pc_windows_gnullvm=$(CTL_MINGW)-ar \
+	CC_aarch64_pc_windows_gnullvm=$(CTL_MINGW_ARM64)-gcc AR_aarch64_pc_windows_gnullvm=$(CTL_MINGW_ARM64)-ar
 endif
 CTL_DOC := --workspace --no-deps --document-private-items --all-features
+# The MinGW tools the named Windows targets build C with.
+CTL_MINGW_TOOLS = $(if $(filter $(CTL_WINDOWS),$(CTL_TARGETS)),$(CTL_MINGW)-gcc $(CTL_MINGW)-ar) \
+	$(if $(filter $(CTL_WINDOWS_ARM64),$(CTL_TARGETS)),$(CTL_MINGW_ARM64)-gcc $(CTL_MINGW_ARM64)-ar)
 
 # Its lints, all of them, whatever one before found: the last line names each that failed.
 check-ctl-lints:
 ifneq ($(OS),Windows_NT)
-	@for t in gcc ar; do command -v $(CTL_MINGW)-$$t >/dev/null || { \
-		echo "check-ctl: $(CTL_MINGW)-$$t is not on the PATH, and clippy for $(CTL_WINDOWS) needs it for the C its dependencies build (on a Mac: brew install mingw-w64)" >&2; \
+	@for t in $(CTL_MINGW_TOOLS); do command -v $$t >/dev/null || { \
+		echo "check-ctl: $$t is not on the PATH, and clippy for Windows needs it for the C its dependencies build (on a Mac, for $(CTL_WINDOWS): brew install mingw-w64)" >&2; \
 		exit 1; }; done
-	rustup target add $(CTL_WINDOWS)
+	$(if $(filter-out host,$(CTL_TARGETS)),rustup target add $(filter-out host,$(CTL_TARGETS)))
 endif
 	@bad=; lint() { \
 		echo "check-ctl: $$1"; what=$$1; shift; "$$@" || bad="$$bad; $$what"; }; \

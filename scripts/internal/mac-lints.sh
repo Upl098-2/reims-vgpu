@@ -3,7 +3,8 @@
 # of that system, as nothing links. land.py's jobs run it.
 #
 #   scripts/internal/mac-lints.sh library   the library's workspace for the Mac
-#   scripts/internal/mac-lints.sh ctl       make check-ctl-lints, for Linux, Windows and the Mac
+#   scripts/internal/mac-lints.sh ctl       make check-ctl-lints, for Linux, Windows (x86-64 and arm64)
+#                                           and the Mac
 #
 # A build script that compiles C for one of these gets an empty object from a compiler that makes
 # nothing else, since no toolchain for them is here and only a link would read the object.
@@ -46,7 +47,10 @@ case ${1:-} in
     mkdir -p "$stubs/mingw"
     ln -sf ../cc "$stubs/mingw/x86_64-w64-mingw32-gcc"
     ln -sf ../ar "$stubs/mingw/x86_64-w64-mingw32-ar"
-    PATH=$stubs/mingw:$PATH make check-ctl-lints CTL_TARGETS="host x86_64-pc-windows-gnullvm $mac"
+    ln -sf ../cc "$stubs/mingw/aarch64-w64-mingw32-gcc"
+    ln -sf ../ar "$stubs/mingw/aarch64-w64-mingw32-ar"
+    PATH=$stubs/mingw:$PATH make check-ctl-lints \
+      CTL_TARGETS="host x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm $mac"
     ;;
   *)
     echo "usage: scripts/internal/mac-lints.sh library|ctl" >&2
