@@ -1502,9 +1502,8 @@ pub struct Settings {
     pub logs: Option<bool>,
     /// Two virtio sound devices on the host's sound, a speaker and a microphone, and the HDA
     /// controller OpenCore's boot chime plays on (default true). An arm64 VM has the two sound
-    /// devices alone, on a Mac or an arm64 Linux host, and no sound on an x86-64 host or Windows on
-    /// arm64. On a Mac, macOS asks whether the VM may use the microphone the first time one of its
-    /// apps records
+    /// devices alone. On a Mac, macOS asks whether the VM may use the microphone the first time one
+    /// of its apps records
     #[arg(long, num_args = 0..=1, default_missing_value = "true")]
     pub audio: Option<bool>,
     /// Its network card, on user-mode NAT (default true); --network false gives it none, as an
@@ -2595,11 +2594,6 @@ fn create_cmd(a: CreateArgs, host: Host) -> Result<()> {
     if let Some(n) = firewall_note(&vm.config.network.forwards, windows) {
         println!("{name}: {n}");
     }
-    if vm.config.audio.enabled
-        && let Some(lacks) = crate::qemu::lacks_sound(vm.config.profile, host)
-    {
-        println!("{name} has {lacks}");
-    }
     if vm.config.wireless {
         set_up_wireless(&vm, host);
         if let Some(note) = opencore::wifi_driver_note(&vm) {
@@ -3088,25 +3082,23 @@ pub fn describe(vm: &Vm, host: Host, paused: Option<&runtime::Paused>) -> Vec<(S
     }
     add(
         "audio",
-        match crate::qemu::silent(c.profile, host) {
-            _ if !c.audio.enabled => "off".into(),
-            Some(why) => format!("off: {why}"),
-            None => {
-                let mut on = c.audio.backend.clone().unwrap_or_else(|| "on".into());
-                // The microphone and speaker are said only where one is not the default, to keep
-                // the usual line short.
-                let say = |s: &vm::AudioStream| match s.pinned() {
-                    Some(d) => format!("{d:?}"),
-                    None => s.to_string(),
-                };
-                let a = &c.audio;
-                if a.input != vm::AudioStream::Default || a.output != vm::AudioStream::Default {
-                    on = format!("{on}; mic {}, speaker {}", say(&a.input), say(&a.output));
-                }
-                match crate::qemu::refused_note(&runtime::run_log(&vm.qemu_log())) {
-                    Some(refused) => format!("{on}; {refused}"),
-                    None => on,
-                }
+        if !c.audio.enabled {
+            "off".into()
+        } else {
+            let mut on = c.audio.backend.clone().unwrap_or_else(|| "on".into());
+            // The microphone and speaker are said only where one is not the default, to keep the
+            // usual line short.
+            let say = |s: &vm::AudioStream| match s.pinned() {
+                Some(d) => format!("{d:?}"),
+                None => s.to_string(),
+            };
+            let a = &c.audio;
+            if a.input != vm::AudioStream::Default || a.output != vm::AudioStream::Default {
+                on = format!("{on}; mic {}, speaker {}", say(&a.input), say(&a.output));
+            }
+            match crate::qemu::refused_note(&runtime::run_log(&vm.qemu_log())) {
+                Some(refused) => format!("{on}; {refused}"),
+                None => on,
             }
         },
     );

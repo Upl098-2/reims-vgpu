@@ -3582,9 +3582,9 @@ Text uses:
 An arm64 VM with audio on gets an x86-64 VM's two virtio sound devices ("x86-64
 macOS guests: audio", above), one with an output stream alone and one with an
 input stream alone: under KVM on the same backend, and on a Mac, under HVF, on
-QEMU's CoreAudio backend. They follow the GPU, at the slots QEMU picks, and
-there is no HDA, since Ambrosia plays no boot chime. Under TCG, on an x86-64
-host or Windows on arm64, it has none.
+QEMU's CoreAudio backend, and under TCG, on an x86-64 host or Windows on arm64,
+on that host's backend. They follow the GPU, at the slots QEMU picks, and
+there is no HDA, since Ambrosia plays no boot chime.
 arm64 macOS's `AppleVirtIO` kext has `AppleVirtIOSound`, matching virtio
 device type 0x19 (`IOVirtIOPrimaryMatch` `0x00191af4`), and its
 `AppleVirtIOPCITransport` matches every `0x1af4` PCI device (on 14.0 and
@@ -3607,7 +3607,16 @@ under KVM on an M1 Pro, with a macOS 27.2.1 (26B131) guest:
   Virtual Sound Device"s: 2 output channels at 48 kHz as the default output,
   and 2 input channels as the default input. `afplay` in the guest plays
   through a `qemu-system-aarch64` PipeWire stream on the host's speakers.
-- Recording there, and sound under TCG, are **unknown**.
+- Recording there is **unknown**.
+
+**Measured** under TCG on a Snapdragon Surface Pro 11 (Windows 11 26H2,
+26300), 2026-12-26, with a macOS 15.6.1 guest on QEMU's DirectSound backend
+(`dsound`, the default there): both devices reached `DRIVER_OK`
+(`x-query-virtio-status`), and each answered all 3 of the guest's control
+requests, so the stall under HVF below was not met. A sound played in the guest
+was heard on the host's speakers, whole but where the emulated guest lagged. No
+audio warning in QEMU's log. Recording there, and sound under TCG on an x86-64
+host, are **unknown**.
 
 **Measured** under HVF on an M3 Max, 2026-12-23 and 24, with QEMU's queues of
 64 entries: 10 of 83 boots of macOS 27.3 with both devices stopped for minutes

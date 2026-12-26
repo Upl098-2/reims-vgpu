@@ -111,11 +111,11 @@
 //! Linux its RAM is a shared memfd allocated whole as QEMU starts, and on Windows a
 //! pagefile-backed section committed whole then, both as the x86-64 machine's.
 //! On a Linux host it takes the host's USB devices as an x86-64 VM does, on that controller's
-//! bus (usb.rs); it takes no host disk and no VMware SVGA. With audio on, under KVM and HVF,
-//! it has the same two virtio sound devices as an x86-64 VM, after the GPU, where QEMU puts them,
+//! bus (usb.rs); it takes no host disk and no VMware SVGA. With audio on, under each
+//! accelerator, it has the same two virtio sound devices as an x86-64 VM, after the GPU, where QEMU puts them,
 //! and no HDA: arm64 macOS's AppleVirtIOSound drives them, on vendor/qemu's `virtio-sound-pci`
 //! whose capabilities vmapple links in address order, without which macOS 27's virtio transport
-//! never starts the device. Under TCG it has none (docs/qemu.md, "arm64 guests: audio"). With
+//! never starts the device (docs/qemu.md, "arm64 guests: audio"). With
 //! wireless on it has the host's Wi-Fi as an x86-64 VM has it, on the card QEMU places after the
 //! machine's other PCI devices, and no Bluetooth ([`crate::wireless`]).
 //!
@@ -926,7 +926,7 @@ fn vmapple(vm: &Vm, ctx: &Ctx, a: &mut Vec<String>) -> Result<()> {
                 .map_or(String::new(), |r| format!(",resolution={}", opt(&r)))
         ),
     ]);
-    if has_sound(vm, ctx.host) {
+    if has_sound(vm) {
         let sound = virtio_sound(vm, ctx, None);
         push(&sound.iter().map(String::as_str).collect::<Vec<_>>());
     }
@@ -1359,21 +1359,10 @@ pub fn refused_note(log: &str) -> Option<String> {
     )
 }
 
-/// Whether `vm` started on `host` has sound devices: with audio on, an x86-64 VM does, and an
-/// arm64 VM under KVM and HVF (the module doc).
-pub fn has_sound(vm: &Vm, host: Host) -> bool {
-    vm.config.audio.enabled && silent(vm.config.profile, host).is_none()
-}
-
-/// Why a VM of `profile` has no sound devices on `host`, whatever its audio setting.
-pub fn silent(profile: Profile, host: Host) -> Option<&'static str> {
-    (profile != Profile::Q35X86_64 && profile.accel(host) == "tcg")
-        .then_some("an arm64 VM has sound only on a Mac or an arm64 Linux host")
-}
-
-/// What a VM of `profile` lacks of its sound on `host`, and why, as its create says it.
-pub fn lacks_sound(profile: Profile, host: Host) -> Option<String> {
-    silent(profile, host).map(|why| format!("no sound: {why}"))
+/// Whether `vm` has sound devices: with audio on, a VM of either kind does on every host, under
+/// each accelerator (the module doc).
+pub fn has_sound(vm: &Vm) -> bool {
+    vm.config.audio.enabled
 }
 
 /// What a start says where its VM names no audio backend and `chosen`, the default, is `none`
@@ -2059,8 +2048,8 @@ pub(crate) mod tests {
 
     /// An arm64 VM with audio on gets, under KVM, an x86-64 VM's two virtio sound devices on its
     /// backend, after the GPU and before the bundle, where QEMU puts them, and no HDA; under HVF,
-    /// on a Mac, the same on CoreAudio, at the guest's own rate and format; under TCG, none; with
-    /// audio off, none.
+    /// on a Mac, the same on CoreAudio, at the guest's own rate and format; under TCG, on an
+    /// x86-64 host and on Windows on arm64, the same on the host's backend; with audio off, none.
     #[test]
     fn arm64_with_audio_has_virtio_sound() {
         let arm_linux = Host {
@@ -2123,13 +2112,24 @@ pub(crate) mod tests {
             "{a:?}"
         );
 
-        // An x86-64 Linux host runs it on TCG.
-        let a = invocation(&vm, &arm64_ctx(linux())).unwrap().args;
-        assert!(
-            !a.iter()
-                .any(|x| x == "-audiodev" || x.contains("virtio-sound")),
-            "{a:?}"
-        );
+        // An x86-64 Linux host and Windows on arm64 run it on TCG.
+        let arm_windows = Host {
+            os: Os::Windows,
+            arch: Arch::Aarch64,
+        };
+        for (host, backend) in [(linux(), "pipewire"), (arm_windows, "dsound")] {
+            let on_tcg = Ctx {
+                audio_backend: backend.into(),
+                ..arm64_ctx(host)
+            };
+            let a = invocation(&vm, &on_tcg).unwrap().args;
+            for device in [
+                "virtio-sound-pci,id=audio,audiodev=snd0,streams=1",
+                "virtio-sound-pci,id=audioin,audiodev=snd0,streams=1,input-streams=1",
+            ] {
+                assert!(a.iter().any(|x| x == device), "{host:?}: {a:?}");
+            }
+        }
 
         vm.config.audio.enabled = false;
         let a = invocation(&vm, &arm64_ctx(arm_linux)).unwrap().args;
@@ -4157,7 +4157,7 @@ pub(crate) mod tests {
     /// Where its VM names no backend and the default is `none` though QEMU has a backend for a
     /// host's sound server or device, none of them answered, and the start says in one line that
     /// the guest's sound devices are silent; not where one answered, nor where QEMU has none of
-    /// them. The VMs with sound devices: an x86-64 VM with audio on, and an arm64 VM not on TCG.
+    /// them. The VMs with sound devices: those with audio on, of either kind, on every host.
     #[test]
     fn a_default_of_none_says_the_sound_is_silent() {
         let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
@@ -4170,19 +4170,13 @@ pub(crate) mod tests {
         assert!(silent_note("none", &windows).is_none());
         assert!(silent_note("dsound", &windows).is_none());
 
-        let arm_linux = Host {
-            os: Os::Linux,
-            arch: Arch::Aarch64,
-        };
         let mut vm = q35_vm();
-        assert!(has_sound(&vm, linux()));
+        assert!(has_sound(&vm));
         vm.config.audio.enabled = false;
-        assert!(!has_sound(&vm, linux()));
+        assert!(!has_sound(&vm));
         let mut vm = arm64_vm();
         vm.config.audio.enabled = true;
-        assert!(has_sound(&vm, arm_linux));
-        assert!(has_sound(&vm, mac()));
-        assert!(!has_sound(&vm, linux()));
+        assert!(has_sound(&vm));
     }
 
     /// A start whose QEMU found PipeWire with no output device says so in one line, and one whose
@@ -4213,36 +4207,34 @@ pub(crate) mod tests {
         assert_eq!(refused_note(&format!("{head}{warned}{head}")), None);
     }
 
-    /// `show` and the interface's details say that a VM with audio on has no sound where its host
-    /// gives it none, and why, whether or not it names its backend.
+    /// `show` and the interface's details say a VM's audio as it is set, on every host, an arm64
+    /// VM's under TCG too, with its backend where it names one.
     #[test]
-    fn a_vms_summary_says_where_it_has_no_sound() {
+    fn a_vms_summary_says_its_audio_on_every_host() {
         let said = |vm: &Vm, host| {
             let lines = crate::cli::describe(vm, host, None);
             lines.into_iter().find(|(k, _)| k == "audio").unwrap().1
         };
-        let mut arm = arm64_vm();
-        arm.config.audio.enabled = true;
-        let none = "off: an arm64 VM has sound only on a Mac or an arm64 Linux host";
-        assert_eq!(said(&arm, linux()), none);
-        assert_eq!(said(&arm, mac()), "on");
-        arm.config.audio.backend = Some("coreaudio".into());
-        assert_eq!(said(&arm, mac()), "coreaudio");
-        arm.config.audio.backend = None;
         let arm_linux = Host {
             os: Os::Linux,
             arch: Arch::Aarch64,
         };
-        assert_eq!(said(&arm, arm_linux), "on");
+        let arm_windows = Host {
+            os: Os::Windows,
+            arch: Arch::Aarch64,
+        };
+        let mut arm = arm64_vm();
+        arm.config.audio.enabled = true;
+        for host in [linux(), mac(), arm_linux, arm_windows] {
+            assert_eq!(said(&arm, host), "on", "{host:?}");
+        }
+        arm.config.audio.backend = Some("coreaudio".into());
+        assert_eq!(said(&arm, mac()), "coreaudio");
+        arm.config.audio.backend = None;
         assert_eq!(said(&q35_vm(), linux()), "on");
         arm.config.audio.enabled = false;
         assert_eq!(said(&arm, mac()), "off");
-
-        let lacks = |host| lacks_sound(Profile::VmappleArm64, host);
-        assert_eq!(lacks(linux()).unwrap(), none.replacen("off", "no sound", 1));
-        assert_eq!(lacks(mac()), None);
-        assert_eq!(lacks(arm_linux), None);
-        assert_eq!(lacks_sound(Profile::Q35X86_64, linux()), None);
+        assert_eq!(said(&arm, linux()), "off");
     }
 
     /// A disk on NVMe is on a controller of its own at slot 10, and a qcow2 version 3 image takes

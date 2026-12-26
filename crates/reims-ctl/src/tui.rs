@@ -2832,88 +2832,85 @@ impl App {
         if c.profile.gpu_choice(self.host) {
             fields.push(self.gpu_field(&c.gpu).show_if("graphics", LIBRARY));
         }
-        // Not where the VM has no sound devices either way (crate::qemu::has_sound).
-        if crate::qemu::silent(c.profile, self.host).is_none() {
-            let devices = if self.host.os == Os::Mac {
-                "Two virtio sound devices on the Mac's sound, a speaker and a microphone. When an \
-                 app in the VM first records, macOS asks whether it may use the microphone. To \
-                 allow it later: System Settings, Privacy & Security, Microphone."
-            } else if arm64 {
-                "Two virtio sound devices on the host's sound, a speaker and a microphone."
-            } else {
-                "Two virtio sound devices on the host's sound, a speaker and a microphone, and the \
-                 HDA controller OpenCore's boot chime plays on."
-            };
-            fields.push(Field::choice(
-                "audio",
-                "Audio",
-                [("on", "On"), ("silent", "On, but silent"), ("off", "Off")]
-                    .map(|(id, label)| (id.to_string(), label.to_string()))
-                    .to_vec(),
-                match &c.audio {
-                    a if !a.enabled => "off",
-                    a if a.backend.as_deref() == Some(SILENT) => "silent",
-                    _ => "on",
-                },
-                &format!(
-                    "{devices} Silent, macOS has them, and nothing of them is heard here or \
-                     recorded."
-                ),
-            ));
-            // The rows are built for the backend the VM would have once Audio is On: its own, or,
-            // where it is silent (backend "none") or on default, the host's default backend. So a
-            // VM set to "On, but silent" on a Linux host still lists its pinnable devices, rather
-            // than reading as a host that can't pin.
-            let on_backend = match c.audio.backend.as_deref() {
-                Some(crate::vm::SILENT) | None => None,
-                Some(_) => c.audio.backend.clone(),
-            };
-            let can_pin = crate::qemu::host_can_pin(&on_backend, self.host);
-            let devices = if can_pin {
-                let backend = on_backend.unwrap_or_else(|| cli::host_audio_backend(self.host));
-                crate::os::pinnable_devices(&backend)
-            } else {
-                crate::os::PinnableDevices::default()
-            };
-            let mic_help = if can_pin {
-                "Off (the microphone records silence), System default (the host's default recording \
-                 device), or a specific host device to pin it to. A pinned microphone whose \
-                 device is away records silence, never another device, and records it again \
-                 once the device is back."
-            } else {
-                "Off (the microphone records silence) or System default (the host's default \
-                 recording device). Pinning a specific device needs a Linux host (PipeWire, \
-                 PulseAudio or ALSA); this host uses the system default."
-            };
-            let speaker_help = if can_pin {
-                "Off (the speaker plays silence), System default (the host's default output \
-                 device), or a specific host device to pin it to. A pinned speaker whose device \
-                 is away uses the host's default, as a desktop does."
-            } else {
-                "Off (the speaker plays silence) or System default (the host's default output \
-                 device). Pinning a specific device needs a Linux host (PipeWire, PulseAudio or \
-                 ALSA); this host uses the system default."
-            };
-            let can_list = can_pin && devices.missing_tool.is_none();
-            fields.push(audio_stream_field(
-                "audio_input",
-                "Microphone",
-                &c.audio.input,
-                &devices.inputs,
-                can_pin,
-                can_list,
-                mic_help,
-            ));
-            fields.push(audio_stream_field(
-                "audio_output",
-                "Speaker",
-                &c.audio.output,
-                &devices.outputs,
-                can_pin,
-                can_list,
-                speaker_help,
-            ));
-        }
+        let devices = if self.host.os == Os::Mac {
+            "Two virtio sound devices on the Mac's sound, a speaker and a microphone. When an \
+             app in the VM first records, macOS asks whether it may use the microphone. To \
+             allow it later: System Settings, Privacy & Security, Microphone."
+        } else if arm64 {
+            "Two virtio sound devices on the host's sound, a speaker and a microphone."
+        } else {
+            "Two virtio sound devices on the host's sound, a speaker and a microphone, and the \
+             HDA controller OpenCore's boot chime plays on."
+        };
+        fields.push(Field::choice(
+            "audio",
+            "Audio",
+            [("on", "On"), ("silent", "On, but silent"), ("off", "Off")]
+                .map(|(id, label)| (id.to_string(), label.to_string()))
+                .to_vec(),
+            match &c.audio {
+                a if !a.enabled => "off",
+                a if a.backend.as_deref() == Some(SILENT) => "silent",
+                _ => "on",
+            },
+            &format!(
+                "{devices} Silent, macOS has them, and nothing of them is heard here or \
+                 recorded."
+            ),
+        ));
+        // The rows are built for the backend the VM would have once Audio is On: its own, or,
+        // where it is silent (backend "none") or on default, the host's default backend. So a
+        // VM set to "On, but silent" on a Linux host still lists its pinnable devices, rather
+        // than reading as a host that can't pin.
+        let on_backend = match c.audio.backend.as_deref() {
+            Some(crate::vm::SILENT) | None => None,
+            Some(_) => c.audio.backend.clone(),
+        };
+        let can_pin = crate::qemu::host_can_pin(&on_backend, self.host);
+        let devices = if can_pin {
+            let backend = on_backend.unwrap_or_else(|| cli::host_audio_backend(self.host));
+            crate::os::pinnable_devices(&backend)
+        } else {
+            crate::os::PinnableDevices::default()
+        };
+        let mic_help = if can_pin {
+            "Off (the microphone records silence), System default (the host's default recording \
+             device), or a specific host device to pin it to. A pinned microphone whose \
+             device is away records silence, never another device, and records it again \
+             once the device is back."
+        } else {
+            "Off (the microphone records silence) or System default (the host's default \
+             recording device). Pinning a specific device needs a Linux host (PipeWire, \
+             PulseAudio or ALSA); this host uses the system default."
+        };
+        let speaker_help = if can_pin {
+            "Off (the speaker plays silence), System default (the host's default output \
+             device), or a specific host device to pin it to. A pinned speaker whose device \
+             is away uses the host's default, as a desktop does."
+        } else {
+            "Off (the speaker plays silence) or System default (the host's default output \
+             device). Pinning a specific device needs a Linux host (PipeWire, PulseAudio or \
+             ALSA); this host uses the system default."
+        };
+        let can_list = can_pin && devices.missing_tool.is_none();
+        fields.push(audio_stream_field(
+            "audio_input",
+            "Microphone",
+            &c.audio.input,
+            &devices.inputs,
+            can_pin,
+            can_list,
+            mic_help,
+        ));
+        fields.push(audio_stream_field(
+            "audio_output",
+            "Speaker",
+            &c.audio.output,
+            &devices.outputs,
+            can_pin,
+            can_list,
+            speaker_help,
+        ));
         // Not on a Mac, where no VM is given one.
         if crate::webcam::available(c.profile, self.host).is_ok() {
             fields.push(webcam_field(&c.webcam, &usb::host_devices()));
@@ -3096,11 +3093,9 @@ impl App {
                 self.spawn_for(f, &name, "creating", move |p| {
                     let vm = create::create(spec, host, p)?;
                     if vm.config.profile == Profile::VmappleArm64 {
-                        let sound = crate::qemu::lacks_sound(vm.config.profile, host)
-                            .map_or(String::new(), |lacks| format!(" · {lacks}"));
                         return Ok(format!(
                             "created {} in {}: its macOS is restored · s starts it, and its \
-                             first start makes its Data volume and starts it again{sound}",
+                             first start makes its Data volume and starts it again",
                             vm.name(),
                             paths::tilde(&vm.dir)
                         ));
@@ -7279,9 +7274,9 @@ mod tests {
     }
 
     /// An arm64 VM's edit form has what `reims-ctl set` takes for one: no graphics, disk
-    /// controller, installer or boot selection, a GPU where the host lets it pick one, Audio under
-    /// KVM and HVF, where the VM has sound, and Wireless on Linux. A save changes what was edited
-    /// and keeps the rest, Audio where the form does not show it too.
+    /// controller, installer or boot selection, a GPU where the host lets it pick one, Audio on
+    /// every host, under TCG too, and Wireless on Linux. A save changes what was edited and keeps
+    /// the rest.
     #[test]
     fn an_arm64_vm_s_edit_form_has_what_an_arm64_vm_has() {
         let mut arm = vm_row("a");
@@ -7302,7 +7297,7 @@ mod tests {
         for (host, gpu, audio, wireless) in [
             (host(Os::Mac, Arch::Aarch64), false, true, false),
             (host(Os::Linux, Arch::Aarch64), true, true, true),
-            (host(Os::Linux, Arch::X86_64), true, false, true),
+            (host(Os::Linux, Arch::X86_64), true, true, true),
         ] {
             app.host = host;
             app.overlay = None;
